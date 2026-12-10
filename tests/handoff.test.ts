@@ -26,6 +26,11 @@ function createFakeBbHarness() {
   const threadCompactEvents = new Map<string, Array<{ seq: number; type: string }>>();
 
   files.set("/repo/AGENTS.md", "# Project Rules\n");
+  files.set("/Users/vechkasov/AGENTS.md", "# Global Rules\n");
+  files.set(
+    "/Users/vechkasov/.gemini/config/plugins/i-have-adhd/rules/AGENTS.md",
+    "# ADHD Rules\n",
+  );
 
   const bb = {
     log: {
@@ -473,5 +478,51 @@ describe("OpenRouter summarizer & multi-thread HandoffOrchestrator", () => {
     // OpenRouter-only parameters must NOT be sent to strict Gemini/OpenAI endpoints
     assert.equal("reasoning" in lastReq.body, false);
     assert.equal("provider" in lastReq.body, false);
+  });
+
+  it("omits missing global AGENTS.md and i-have-adhd paths on another user's clean machine", async () => {
+    const harness = createFakeBbHarness();
+    harness.files.clear();
+    // Simulate a clean external Linux user (/home/alice/my-app) with NO ~/AGENTS.md and NO i-have-adhd
+    (harness.bb.sdk.environments as unknown as { get: () => Promise<unknown> }).get = async () => ({
+      id: "env_alice",
+      hostId: "host_linux",
+      path: "/home/alice/my-app",
+    });
+
+    const fakeFetch = (async () =>
+      new Response(
+        JSON.stringify({
+          model: "qwen/qwen4-35b-a3b",
+          choices: [
+            {
+              message: {
+                content:
+                  "<current_state>\n### Goal\n- Ship feature\n</current_state>\n<milestone>\n- Initial stage\n</milestone>",
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      )) as typeof fetch;
+
+    const orchestrator = new HandoffOrchestrator(
+      harness.bb,
+      {
+        getManualKey: async () => "sk-manual-user-key",
+        setManualKey: async () => {},
+      },
+      fakeFetch,
+    );
+    await orchestrator.init();
+
+    await orchestrator.refreshHandoffSummary("thr_alice");
+    harness.threadCompactEvents.set("thr_alice", [{ seq: 10, type: "thread/compacted" }]);
+    const injected = await orchestrator.checkAndDeliverPostCompactNotice("thr_alice");
+    assert.equal(injected, true);
+    const notice = harness.vkNotices[0]!.text;
+    assert.doesNotMatch(notice, /i-have-adhd/);
+    assert.doesNotMatch(notice, /\/home\/alice\/AGENTS\.md/);
+    assert.match(notice, /\/home\/alice\/my-app\/\.bb\/chats\/thr_alice\/notes\/summary_thr_alice\.md/);
   });
 });

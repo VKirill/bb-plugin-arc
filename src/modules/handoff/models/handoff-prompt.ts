@@ -92,33 +92,42 @@ export interface BuildPostCompactNoticeInput {
   threadId: string;
   handoffPath: string | null;
   workspaceAgentsPath: string | null;
-  globalAgentsPath: string;
-  globalAdhdSkillPath?: string;
+  globalAgentsPath: string | null;
+  globalAdhdSkillPath?: string | null;
   handoffMarkdown: string;
   revision: number;
 }
 
 export function buildPostCompactSystemNotice(input: BuildPostCompactNoticeInput): string {
-  const adhdPath =
-    input.globalAdhdSkillPath ?? "~/.gemini/config/plugins/i-have-adhd/rules/AGENTS.md";
   const ruleFiles = [
-    `- Global rules: \`${input.globalAgentsPath}\``,
-    `- Active output rules (\`i-have-adhd\`): \`${adhdPath}\``,
+    input.globalAgentsPath ? `- Global rules: \`${input.globalAgentsPath}\`` : null,
+    input.globalAdhdSkillPath
+      ? `- Active output rules (\`i-have-adhd\`): \`${input.globalAdhdSkillPath}\``
+      : null,
     input.workspaceAgentsPath ? `- Project rules: \`${input.workspaceAgentsPath}\`` : null,
   ]
     .filter(Boolean)
     .join("\n");
 
-  const handoffRef = input.handoffPath ?? `.bb/chats/${input.threadId}/notes/summary_${input.threadId}.md`;
+  const handoffRef =
+    input.handoffPath ?? `.bb/chats/${input.threadId}/notes/summary_${input.threadId}.md`;
+
+  const steps: string[] = [];
+  if (ruleFiles) {
+    steps.push(`1. Re-read rule files if not already fresh in context:\n${ruleFiles}`);
+  }
+  steps.push(
+    `${steps.length + 1}. Resume strictly from this thread's isolated summary below (\`${handoffRef}\`). Other parallel threads use their own \`.bb/chats/<id>/\` folders.`,
+  );
+  steps.push(
+    `${steps.length + 1}. If your Jev-preserved tool context holds a critical detail missing from \`## Current Task State\`, update only \`<!-- current-state:start -->...<!-- current-state:end -->\` in \`${handoffRef}\` (concise English; keep \`owner-pinned\` and \`compact-history\` untouched). Reply to the user in their language.`,
+  );
 
   return [
     `[ARC · Post-Compaction Reload (Stage #${input.revision}, thread \`${input.threadId}\`)]`,
     ``,
     `REQUIRED BEFORE CONTINUING:`,
-    `1. Re-read rule files if not already fresh in context:`,
-    ruleFiles,
-    `2. Resume strictly from this thread's isolated summary below (\`${handoffRef}\`). Other parallel threads use their own \`.bb/chats/<id>/\` folders.`,
-    `3. If your Jev-preserved tool context holds a critical detail missing from \`## Current Task State\`, update only \`<!-- current-state:start -->...<!-- current-state:end -->\` in \`${handoffRef}\` (concise English; keep \`owner-pinned\` and \`compact-history\` untouched). Reply to the user in their language.`,
+    ...steps,
     ``,
     `---`,
     input.handoffMarkdown.trim(),

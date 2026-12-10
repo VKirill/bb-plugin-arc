@@ -26,7 +26,7 @@ Always write `summary_<threadId>.md` in **terse, token-efficient technical Engli
 ## Post-Compaction Protocol (Mandatory)
 
 Immediately after a context compaction:
-1. Re-read global `~/AGENTS.md` and project `<workspace>/AGENTS.md` (if present), and keep `i-have-adhd` output rules active (`~/.gemini/config/plugins/i-have-adhd/rules/AGENTS.md`) unless turned off by the owner.
+1. Re-read global `~/AGENTS.md` (if present), project `<workspace>/AGENTS.md` (if present), and keep any active user output rules/plugins enabled unless turned off by the owner.
 2. Read `<workspace>/.bb/chats/$BB_THREAD_ID/notes/summary_$BB_THREAD_ID.md`.
 3. If your Jev-preserved tool context contains a critical detail (exact path, root cause, command output, or constraint) missing from `## Current Task State`, update **only** `<!-- current-state:start -->...<!-- current-state:end -->` in concise English—leaving `owner-pinned` and `compact-history` intact.
 4. Resume seamlessly from `### Active Status & Next Step` (responding to the user in their language).

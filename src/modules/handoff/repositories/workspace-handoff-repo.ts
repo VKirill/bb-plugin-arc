@@ -16,43 +16,79 @@ export interface ThreadWorkspaceLocation {
   legacyHandoffPath: string;
   historyDirPath: string;
   workspaceAgentsPath: string | null;
-  globalAgentsPath: string;
-  globalAdhdSkillPath: string;
+  globalAgentsPath: string | null;
+  globalAdhdSkillPath: string | null;
 }
 
-function deriveGlobalAdhdSkillPath(workspacePath: string): string {
-  if (isWindowsPath(workspacePath)) {
-    const winUser = /^([A-Za-z]:\\Users\\[^\\]+)/i.exec(workspacePath);
-    if (winUser?.[1]) return `${winUser[1]}\\.gemini\\config\\plugins\\i-have-adhd\\rules\\AGENTS.md`;
-    return "~/.gemini/config/plugins/i-have-adhd/rules/AGENTS.md";
-  }
-  const macUser = /^(\/Users\/[^/]+)/.exec(workspacePath);
-  if (macUser?.[1]) return `${macUser[1]}/.gemini/config/plugins/i-have-adhd/rules/AGENTS.md`;
-  const linuxUser = /^(\/home\/[^/]+)/.exec(workspacePath);
-  if (linuxUser?.[1]) return `${linuxUser[1]}/.gemini/config/plugins/i-have-adhd/rules/AGENTS.md`;
-  return "~/.gemini/config/plugins/i-have-adhd/rules/AGENTS.md";
-}
 function isMissingFileError(error: unknown): boolean {
   return /not.found|ENOENT|does not exist|no such file/i.test(
     error instanceof Error ? error.message : String(error),
   );
 }
 
-function deriveGlobalAgentsPath(workspacePath: string): string {
+function deriveUserHomeFromPath(workspacePath: string): string | null {
   if (isWindowsPath(workspacePath)) {
     const winUser = /^([A-Za-z]:\\Users\\[^\\]+)/i.exec(workspacePath);
-    if (winUser?.[1]) return `${winUser[1]}\\AGENTS.md`;
-    return "~/AGENTS.md";
+    return winUser?.[1] ?? null;
   }
   const macUser = /^(\/Users\/[^/]+)/.exec(workspacePath);
-  if (macUser?.[1]) return `${macUser[1]}/AGENTS.md`;
+  if (macUser?.[1]) return macUser[1];
   const linuxUser = /^(\/home\/[^/]+)/.exec(workspacePath);
-  if (linuxUser?.[1]) return `${linuxUser[1]}/AGENTS.md`;
-  return "~/AGENTS.md";
+  if (linuxUser?.[1]) return linuxUser[1];
+  if (workspacePath === "/root" || workspacePath.startsWith("/root/")) return "/root";
+  return null;
 }
 
 export class WorkspaceHandoffRepository {
   constructor(private readonly bb: BbPluginApi) {}
+
+  private async fileExists(hostId: string, rootPath: string, filePath: string): Promise<boolean> {
+    try {
+      await this.bb.sdk.files.read({
+        hostId,
+        rootPath,
+        path: filePath,
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private async resolveFirstExisting(
+    hostId: string,
+    rootPath: string,
+    candidates: string[],
+  ): Promise<string | null> {
+    for (const candidate of candidates) {
+      if (await this.fileExists(hostId, rootPath, candidate)) {
+        return candidate;
+      }
+    }
+    return null;
+  }
+
+  private async resolveUserHome(hostId: string, workspacePath: string): Promise<string | null> {
+    const fromPath = deriveUserHomeFromPath(workspacePath);
+    if (fromPath) return fromPath;
+    try {
+      const hostsArea = (
+        this.bb.sdk as unknown as {
+          hosts?: {
+            directory?: (args: { hostId: string }) => Promise<{ directory?: string }>;
+          };
+        }
+      ).hosts;
+      if (hostsArea?.directory) {
+        const listing = await hostsArea.directory({ hostId });
+        const dir = typeof listing?.directory === "string" ? listing.directory.trim() : "";
+        if (dir) return dir;
+      }
+    } catch {
+      // Fall back to null
+    }
+    return null;
+  }
 
   async resolveLocation(threadId: string): Promise<ThreadWorkspaceLocation | null> {
     let thread;
@@ -89,19 +125,27 @@ export class WorkspaceHandoffRepository {
     const handoffPath = joinRemote(chatDir, `notes/summary_${threadId}.md`);
     const legacyHandoffPath = joinRemote(chatDir, "notes/handoff.md");
     const historyDirPath = joinRemote(chatDir, "notes/summary-history");
-    const candidateAgents = joinRemote(workspacePath, "AGENTS.md");
 
-    let workspaceAgentsPath: string | null = null;
-    try {
-      await this.bb.sdk.files.read({
-        hostId,
-        rootPath: workspacePath,
-        path: candidateAgents,
-      });
-      workspaceAgentsPath = candidateAgents;
-    } catch {
-      workspaceAgentsPath = null;
-    }
+    const userHome = await this.resolveUserHome(hostId, workspacePath);
+
+    const [workspaceAgentsPath, globalAgentsPath, globalAdhdSkillPath] = await Promise.all([
+      this.resolveFirstExisting(hostId, workspacePath, [
+        joinRemote(workspacePath, "AGENTS.md"),
+        joinRemote(workspacePath, "CLAUDE.md"),
+      ]),
+      userHome
+        ? this.resolveFirstExisting(hostId, userHome, [
+            joinRemote(userHome, "AGENTS.md"),
+            joinRemote(userHome, ".claude/CLAUDE.md"),
+          ])
+        : Promise.resolve(null),
+      userHome
+        ? this.resolveFirstExisting(hostId, userHome, [
+            joinRemote(userHome, ".gemini/config/plugins/i-have-adhd/rules/AGENTS.md"),
+            joinRemote(userHome, ".agents/skills/i-have-adhd/SKILL.md"),
+          ])
+        : Promise.resolve(null),
+    ]);
 
     return {
       threadId,
@@ -113,8 +157,8 @@ export class WorkspaceHandoffRepository {
       legacyHandoffPath,
       historyDirPath,
       workspaceAgentsPath,
-      globalAgentsPath: deriveGlobalAgentsPath(workspacePath),
-      globalAdhdSkillPath: deriveGlobalAdhdSkillPath(workspacePath),
+      globalAgentsPath,
+      globalAdhdSkillPath,
     };
   }
 

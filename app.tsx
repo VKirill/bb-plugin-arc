@@ -385,7 +385,7 @@ function ArcSettings() {
                 </label>
               )}
 
-              {!settings.jevKeyCatalog ? (
+              {!settings.envCatalogAvailable || !settings.jevKeyCatalog ? (
                 <div className="flex flex-col gap-1.5">
                   {settings.hasManualJevKey && !editingManualJevKey ? (
                     <div className="flex items-center justify-between gap-2">
@@ -577,7 +577,7 @@ function ArcSettings() {
                 </label>
               )}
 
-              {!settings.openRouterKeyCatalog ? (
+              {!settings.envCatalogAvailable || !settings.openRouterKeyCatalog ? (
                 <div className="flex flex-col gap-1.5">
                   {settings.hasManualKey && !editingManualKey ? (
                     <div className="flex items-center justify-between gap-2">
