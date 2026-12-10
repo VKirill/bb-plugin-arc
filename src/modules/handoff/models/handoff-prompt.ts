@@ -98,10 +98,10 @@ export interface BuildPostCompactNoticeInput {
 }
 
 export function buildPostCompactSystemNotice(input: BuildPostCompactNoticeInput): string {
-  const adhdPath = input.globalAdhdSkillPath ?? "~/.agents/skills/i-have-adhd/SKILL.md";
+  const adhdPath = input.globalAdhdSkillPath ?? "~/.gemini/config/plugins/i-have-adhd/rules/AGENTS.md";
   const agentsList = [
-    `1. Глобальные правила инфраструктуры и стиля: \`${input.globalAgentsPath}\``,
-    `2. Обязательный стиль ответов \`i-have-adhd\` (активен всегда, если владелец не выключал его в этой сессии): \`${adhdPath}\``,
+    `1. Глобальные правила инфраструктуры: \`${input.globalAgentsPath}\``,
+    `2. Стиль ответов \`i-have-adhd\` (сохраняй активным; канон правил при необходимости: \`${adhdPath}\`)`,
     input.workspaceAgentsPath
       ? `3. Правила текущего проекта/репозитория: \`${input.workspaceAgentsPath}\``
       : null,
