@@ -2,13 +2,16 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import type {
   ActionResult,
+  CompactionEngine,
   HandoffSettingsView,
   InjectMode,
   SaveSettingsInput,
+  SummaryBackend,
   ThreadHandoffView,
 } from "../../../../contract.js";
 import {
   buildDeterministicFallbackUpdate,
+  joinRemote,
   mergeRollingHandoff,
   parseHandoffDocument,
   updateOwnerPinnedSection,
@@ -23,8 +26,16 @@ import {
 } from "../models/handoff-prompt.js";
 import { WorkspaceHandoffRepository } from "../repositories/workspace-handoff-repo.js";
 import {
+  DEFAULT_JEV_BASE_URL,
+  DEFAULT_JEV_MODEL,
+  probeJevApi,
+  pruneTimelineOperationsWithJev,
+  type TimelineToolOperation,
+} from "./jev-client.js";
+import {
   generateSummaryViaOpenRouter,
   probeOpenRouterModel,
+  SUMMARY_BACKEND_DEFAULT_URLS,
 } from "./openrouter-summarizer.js";
 
 const SETTINGS_KV_KEY = "settings:v1";
@@ -34,6 +45,7 @@ const HANDLED_COMPACT_SEQ_KV_PREFIX = "handled-compact-seq:";
 const LAST_SUMMARY_META_KV_PREFIX = "summary-meta:";
 const PENDING_NEXT_TURN_NOTICE_KV_PREFIX = "pending-notice:";
 const PENDING_SLASH_COMPACT_KV_PREFIX = "pending-slash-compact:";
+const PENDING_ARC_CLEAR_JEV_KV_PREFIX = "pending-arc-clear-jev:";
 
 interface StoredPluginSettings {
   autoCompactEnabled: boolean;
@@ -42,6 +54,13 @@ interface StoredPluginSettings {
   postCompactInjectEnabled: boolean;
   injectMode: InjectMode;
   skipHiddenThreads: boolean;
+  compactionEngine: CompactionEngine;
+  jevBaseUrl: string;
+  jevModel: string;
+  jevKeyCatalog: string;
+  syncJevKeyToHosts: boolean;
+  summaryBackend: SummaryBackend;
+  summaryBaseUrl: string;
   openRouterModel: string;
   openRouterProvider: string;
   openRouterKeyCatalog: string;
@@ -62,6 +81,13 @@ function defaultStoredSettings(): StoredPluginSettings {
     postCompactInjectEnabled: true,
     injectMode: "immediate",
     skipHiddenThreads: true,
+    compactionEngine: "jev_cli",
+    jevBaseUrl: DEFAULT_JEV_BASE_URL,
+    jevModel: DEFAULT_JEV_MODEL,
+    jevKeyCatalog: "TYPESAFE_API_KEY",
+    syncJevKeyToHosts: true,
+    summaryBackend: "openrouter",
+    summaryBaseUrl: SUMMARY_BACKEND_DEFAULT_URLS.openrouter,
     openRouterModel: DEFAULT_OPENROUTER_MODEL,
     openRouterProvider: DEFAULT_OPENROUTER_PROVIDER,
     openRouterKeyCatalog: "OPENROUTER_API_KEY",
@@ -73,6 +99,19 @@ function parseFieldByField(raw: unknown): StoredPluginSettings {
   const defaults = defaultStoredSettings();
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return defaults;
   const obj = raw as Record<string, unknown>;
+  const summaryBackend: SummaryBackend =
+    obj.summaryBackend === "openrouter" ||
+    obj.summaryBackend === "gemini" ||
+    obj.summaryBackend === "openai" ||
+    obj.summaryBackend === "custom" ||
+    obj.summaryBackend === "disabled"
+      ? obj.summaryBackend
+      : defaults.summaryBackend;
+  const fallbackBaseUrl =
+    summaryBackend === "disabled"
+      ? SUMMARY_BACKEND_DEFAULT_URLS.openrouter
+      : SUMMARY_BACKEND_DEFAULT_URLS[summaryBackend];
+
   return {
     autoCompactEnabled:
       typeof obj.autoCompactEnabled === "boolean"
@@ -104,6 +143,33 @@ function parseFieldByField(raw: unknown): StoredPluginSettings {
       typeof obj.skipHiddenThreads === "boolean"
         ? obj.skipHiddenThreads
         : defaults.skipHiddenThreads,
+    compactionEngine:
+      obj.compactionEngine === "jev_cli" ||
+      obj.compactionEngine === "native_cli" ||
+      obj.compactionEngine === "arc_clear"
+        ? obj.compactionEngine
+        : defaults.compactionEngine,
+    jevBaseUrl:
+      typeof obj.jevBaseUrl === "string" && obj.jevBaseUrl.trim()
+        ? obj.jevBaseUrl.trim()
+        : defaults.jevBaseUrl,
+    jevModel:
+      typeof obj.jevModel === "string" && obj.jevModel.trim()
+        ? obj.jevModel.trim()
+        : defaults.jevModel,
+    jevKeyCatalog:
+      typeof obj.jevKeyCatalog === "string"
+        ? obj.jevKeyCatalog.trim()
+        : defaults.jevKeyCatalog,
+    syncJevKeyToHosts:
+      typeof obj.syncJevKeyToHosts === "boolean"
+        ? obj.syncJevKeyToHosts
+        : defaults.syncJevKeyToHosts,
+    summaryBackend,
+    summaryBaseUrl:
+      typeof obj.summaryBaseUrl === "string" && obj.summaryBaseUrl.trim()
+        ? obj.summaryBaseUrl.trim()
+        : fallbackBaseUrl,
     openRouterModel:
       typeof obj.openRouterModel === "string" && obj.openRouterModel.trim()
         ? obj.openRouterModel.trim()
@@ -134,16 +200,35 @@ export class HandoffOrchestrator {
   private readonly inFlightSummaries = new Map<string, Promise<ActionResult>>();
   private cachedSettings: StoredPluginSettings = defaultStoredSettings();
   private cachedCatalogKey: string | null = null;
+  private cachedJevCatalogKey: string | null = null;
+  private manualJevFallback = "";
 
   constructor(
     private readonly bb: BbPluginApi,
     private readonly secretApiKeyAccessor: {
       getManualKey: () => Promise<string>;
       setManualKey: (val: string) => Promise<void>;
+      getManualJevKey?: () => Promise<string>;
+      setManualJevKey?: (val: string) => Promise<void>;
     },
     private readonly fetchImpl: typeof fetch = fetch,
   ) {
     this.repo = new WorkspaceHandoffRepository(bb);
+  }
+
+  private async getManualJevKey(): Promise<string> {
+    if (this.secretApiKeyAccessor.getManualJevKey) {
+      return (await this.secretApiKeyAccessor.getManualJevKey()).trim();
+    }
+    return this.manualJevFallback;
+  }
+
+  private async setManualJevKey(val: string): Promise<void> {
+    const cleaned = val.trim();
+    this.manualJevFallback = cleaned;
+    if (this.secretApiKeyAccessor.setManualJevKey) {
+      await this.secretApiKeyAccessor.setManualJevKey(cleaned);
+    }
   }
 
   async init(): Promise<void> {
@@ -178,24 +263,30 @@ export class HandoffOrchestrator {
     }
   }
 
-  private async refreshCatalogKeyCache(): Promise<void> {
-    const catalogName = this.cachedSettings.openRouterKeyCatalog.trim();
-    if (!catalogName) {
-      this.cachedCatalogKey = null;
-      return;
-    }
+  private async fetchCatalogValue(name: string): Promise<string | null> {
+    const trimmed = name.trim();
+    if (!trimmed) return null;
     try {
       const res = await this.bb.sdk.plugins.callRpc({
         pluginId: "env-catalog",
         method: "env_get_value",
-        input: { name: catalogName },
+        input: { name: trimmed },
         outputSchema: z.object({ value: z.string().nullable().optional() }).passthrough(),
       });
       const val = typeof res.value === "string" ? res.value.trim() : "";
-      this.cachedCatalogKey = val || null;
+      return val || null;
     } catch {
-      this.cachedCatalogKey = null;
+      return null;
     }
+  }
+
+  private async refreshCatalogKeyCache(): Promise<void> {
+    const [summaryVal, jevVal] = await Promise.all([
+      this.fetchCatalogValue(this.cachedSettings.openRouterKeyCatalog),
+      this.fetchCatalogValue(this.cachedSettings.jevKeyCatalog),
+    ]);
+    this.cachedCatalogKey = summaryVal;
+    this.cachedJevCatalogKey = jevVal;
   }
 
   private async resolveOpenRouterKey(): Promise<{
@@ -204,7 +295,9 @@ export class HandoffOrchestrator {
   }> {
     if (this.cachedSettings.openRouterKeyCatalog) {
       if (!this.cachedCatalogKey) {
-        await this.refreshCatalogKeyCache();
+        this.cachedCatalogKey = await this.fetchCatalogValue(
+          this.cachedSettings.openRouterKeyCatalog,
+        );
       }
       if (this.cachedCatalogKey) {
         return { key: this.cachedCatalogKey, source: "catalog" };
@@ -214,22 +307,103 @@ export class HandoffOrchestrator {
     if (manual) {
       return { key: manual, source: "manual" };
     }
-    const envVal = process.env.OPENROUTER_API_KEY?.trim();
+    const envVal =
+      (this.cachedSettings.summaryBackend === "gemini"
+        ? process.env.GEMINI_API_KEY?.trim()
+        : this.cachedSettings.summaryBackend === "openai"
+          ? process.env.OPENAI_API_KEY?.trim()
+          : process.env.OPENROUTER_API_KEY?.trim()) ||
+      process.env.OPENROUTER_API_KEY?.trim();
     if (envVal) {
       return { key: envVal, source: "env" };
     }
     return { key: null, source: "none" };
   }
 
+  private async resolveJevKey(): Promise<{
+    key: string | null;
+    source: "catalog" | "manual" | "env" | "none";
+  }> {
+    if (this.cachedSettings.jevKeyCatalog) {
+      if (!this.cachedJevCatalogKey) {
+        this.cachedJevCatalogKey = await this.fetchCatalogValue(
+          this.cachedSettings.jevKeyCatalog,
+        );
+      }
+      if (this.cachedJevCatalogKey) {
+        return { key: this.cachedJevCatalogKey, source: "catalog" };
+      }
+    }
+    const manual = await this.getManualJevKey();
+    if (manual) {
+      return { key: manual, source: "manual" };
+    }
+    const envVal = process.env.TYPESAFE_API_KEY?.trim();
+    if (envVal) {
+      return { key: envVal, source: "env" };
+    }
+    return { key: null, source: "none" };
+  }
+
+  async syncJevKeyAcrossConnectedHosts(jevKey: string): Promise<number> {
+    const cleaned = jevKey.trim();
+    if (!cleaned) return 0;
+    const hostsArea = (
+      this.bb.sdk as unknown as {
+        hosts?: {
+          list?: () => Promise<Array<{ id?: string; status?: string; online?: boolean }>>;
+          directory?: (args: { hostId: string }) => Promise<{ directory?: string }>;
+        };
+      }
+    ).hosts;
+    if (!hostsArea?.list || !hostsArea?.directory) return 0;
+
+    let synced = 0;
+    try {
+      const hosts = await hostsArea.list();
+      for (const host of hosts) {
+        const hostId = typeof host?.id === "string" ? host.id : "";
+        if (!hostId) continue;
+        if (host.status === "offline" || host.online === false) continue;
+        try {
+          const listing = await hostsArea.directory({ hostId });
+          const homeDir = typeof listing?.directory === "string" ? listing.directory.trim() : "";
+          if (!homeDir) continue;
+          const targetFile = joinRemote(homeDir, ".typesafe_key");
+          await this.bb.sdk.files.write({
+            hostId,
+            rootPath: homeDir,
+            path: targetFile,
+            content: `${cleaned}\n`,
+            mode: 0o600,
+          });
+          synced += 1;
+        } catch {
+          // Skip offline or read-only host gracefully
+        }
+      }
+    } catch {
+      return synced;
+    }
+    return synced;
+  }
+
   async getSettingsView(): Promise<HandoffSettingsView> {
-    const catalog = await this.listEnvCatalogVariables();
-    const manual = (await this.secretApiKeyAccessor.getManualKey()).trim();
-    const resolved = await this.resolveOpenRouterKey();
+    const [catalog, manual, resolved, manualJev, resolvedJev] = await Promise.all([
+      this.listEnvCatalogVariables(),
+      this.secretApiKeyAccessor.getManualKey(),
+      this.resolveOpenRouterKey(),
+      this.getManualJevKey(),
+      this.resolveJevKey(),
+    ]);
     return {
       ...this.cachedSettings,
-      hasManualKey: manual.length > 0,
+      hasManualKey: manual.trim().length > 0,
       hasResolvedKey: Boolean(resolved.key),
       keySource: resolved.source,
+      hasManualJevKey: manualJev.length > 0,
+      hasResolvedJevKey: Boolean(resolvedJev.key),
+      jevKeySource: resolvedJev.source,
       envCatalogAvailable: catalog.available,
       envCatalogVariables: catalog.names,
       defaultSystemPrompt: DEFAULT_HANDOFF_SYSTEM_PROMPT,
@@ -237,6 +411,12 @@ export class HandoffOrchestrator {
   }
 
   async saveSettings(input: SaveSettingsInput): Promise<HandoffSettingsView> {
+    const nextBackend = input.summaryBackend ?? this.cachedSettings.summaryBackend;
+    const defaultUrlForBackend =
+      nextBackend === "disabled"
+        ? this.cachedSettings.summaryBaseUrl
+        : SUMMARY_BACKEND_DEFAULT_URLS[nextBackend];
+
     const next: StoredPluginSettings = {
       ...this.cachedSettings,
       ...(input.autoCompactEnabled !== undefined
@@ -255,6 +435,27 @@ export class HandoffOrchestrator {
       ...(input.skipHiddenThreads !== undefined
         ? { skipHiddenThreads: input.skipHiddenThreads }
         : {}),
+      ...(input.compactionEngine !== undefined
+        ? { compactionEngine: input.compactionEngine }
+        : {}),
+      ...(input.jevBaseUrl !== undefined
+        ? { jevBaseUrl: input.jevBaseUrl.trim() || DEFAULT_JEV_BASE_URL }
+        : {}),
+      ...(input.jevModel !== undefined
+        ? { jevModel: input.jevModel.trim() || DEFAULT_JEV_MODEL }
+        : {}),
+      ...(input.jevKeyCatalog !== undefined
+        ? { jevKeyCatalog: input.jevKeyCatalog.trim() }
+        : {}),
+      ...(input.syncJevKeyToHosts !== undefined
+        ? { syncJevKeyToHosts: input.syncJevKeyToHosts }
+        : {}),
+      ...(input.summaryBackend !== undefined ? { summaryBackend: input.summaryBackend } : {}),
+      ...(input.summaryBaseUrl !== undefined
+        ? { summaryBaseUrl: input.summaryBaseUrl.trim() || defaultUrlForBackend }
+        : input.summaryBackend !== undefined && input.summaryBackend !== "disabled"
+          ? { summaryBaseUrl: SUMMARY_BACKEND_DEFAULT_URLS[input.summaryBackend] }
+          : {}),
       ...(input.openRouterModel !== undefined
         ? { openRouterModel: input.openRouterModel.trim() || DEFAULT_OPENROUTER_MODEL }
         : {}),
@@ -276,14 +477,29 @@ export class HandoffOrchestrator {
       const cleaned = (input.manualApiKey ?? "").trim();
       await this.secretApiKeyAccessor.setManualKey(cleaned);
       if (cleaned) {
-        // Per BB-PRACTICES.md: entering a manual key clears the catalog binding.
         next.openRouterKeyCatalog = "";
+      }
+    }
+
+    if (input.manualJevApiKey !== undefined) {
+      const cleaned = (input.manualJevApiKey ?? "").trim();
+      await this.setManualJevKey(cleaned);
+      if (cleaned) {
+        next.jevKeyCatalog = "";
       }
     }
 
     this.cachedSettings = next;
     await this.bb.storage.kv.set(SETTINGS_KV_KEY, next);
     await this.refreshCatalogKeyCache();
+
+    if (next.syncJevKeyToHosts && next.compactionEngine !== "native_cli") {
+      const resolvedJev = await this.resolveJevKey();
+      if (resolvedJev.key) {
+        await this.syncJevKeyAcrossConnectedHosts(resolvedJev.key);
+      }
+    }
+
     return this.getSettingsView();
   }
 
@@ -294,19 +510,30 @@ export class HandoffOrchestrator {
     latencyMs: number;
     message: string;
   }> {
+    if (this.cachedSettings.summaryBackend === "disabled") {
+      return {
+        ok: true,
+        provider: "offline",
+        model: "deterministic",
+        latencyMs: 0,
+        message: "Offline deterministic mode is active (no external LLM calls).",
+      };
+    }
     const resolved = await this.resolveOpenRouterKey();
-    if (!resolved.key) {
+    if (!resolved.key && this.cachedSettings.summaryBackend !== "custom") {
       return {
         ok: false,
         provider: null,
         model: null,
         latencyMs: 0,
-        message: "OpenRouter API key is not configured.",
+        message: "Summary API key is not configured.",
       };
     }
     return probeOpenRouterModel(
       {
-        apiKey: resolved.key,
+        apiKey: resolved.key ?? "",
+        backend: this.cachedSettings.summaryBackend,
+        baseUrl: this.cachedSettings.summaryBaseUrl,
         model: this.cachedSettings.openRouterModel,
         providerOrder: this.cachedSettings.openRouterProvider
           ? this.cachedSettings.openRouterProvider.split(",").map((s) => s.trim())
@@ -314,6 +541,47 @@ export class HandoffOrchestrator {
       },
       this.fetchImpl,
     );
+  }
+
+  async testJevConnection(): Promise<{
+    ok: boolean;
+    model: string | null;
+    latencyMs: number;
+    syncedHosts: number;
+    message: string;
+  }> {
+    const resolved = await this.resolveJevKey();
+    if (!resolved.key) {
+      return {
+        ok: false,
+        model: null,
+        latencyMs: 0,
+        syncedHosts: 0,
+        message: "TypeSafe Jev API key is not configured.",
+      };
+    }
+    const probe = await probeJevApi(
+      {
+        apiKey: resolved.key,
+        baseUrl: this.cachedSettings.jevBaseUrl,
+        model: this.cachedSettings.jevModel,
+      },
+      this.fetchImpl,
+    );
+    let syncedHosts = 0;
+    if (probe.ok && this.cachedSettings.syncJevKeyToHosts) {
+      syncedHosts = await this.syncJevKeyAcrossConnectedHosts(resolved.key);
+    }
+    return {
+      ok: probe.ok,
+      model: probe.model,
+      latencyMs: probe.latencyMs,
+      syncedHosts,
+      message:
+        probe.ok && syncedHosts > 0
+          ? `${probe.message} · synced ~/.typesafe_key to ${syncedHosts} host(s)`
+          : probe.message,
+    };
   }
 
   async readUsage(threadId: string): Promise<{
@@ -572,7 +840,10 @@ export class HandoffOrchestrator {
     let summarySource = "fallback-deterministic";
     let latencyMs = 0;
 
-    if (resolvedKey.key) {
+    if (
+      this.cachedSettings.summaryBackend !== "disabled" &&
+      (resolvedKey.key || this.cachedSettings.summaryBackend === "custom")
+    ) {
       const userPrompt = buildSummarizerUserPrompt({
         threadId,
         threadTitle: loc.threadTitle,
@@ -587,7 +858,9 @@ export class HandoffOrchestrator {
       const llmRes = await generateSummaryViaOpenRouter(
         userPrompt,
         {
-          apiKey: resolvedKey.key,
+          apiKey: resolvedKey.key ?? "",
+          backend: this.cachedSettings.summaryBackend,
+          baseUrl: this.cachedSettings.summaryBaseUrl,
           model: this.cachedSettings.openRouterModel,
           providerOrder: this.cachedSettings.openRouterProvider
             ? this.cachedSettings.openRouterProvider.split(",").map((s) => s.trim())
@@ -693,6 +966,81 @@ export class HandoffOrchestrator {
     this.inFlightCompactions.add(threadId);
     try {
       const summaryRes = await this.refreshHandoffSummary(threadId);
+      if (this.cachedSettings.compactionEngine === "arc_clear") {
+        const clearFn = (
+          this.bb.sdk.threads as unknown as {
+            clearContext?: (args: { threadId: string }) => Promise<unknown>;
+          }
+        ).clearContext;
+        if (typeof clearFn === "function") {
+          const [loc, usage, jevResolved] = await Promise.all([
+            this.repo.resolveLocation(threadId),
+            this.readUsage(threadId),
+            this.resolveJevKey(),
+          ]);
+          if (loc && jevResolved.key) {
+            const ops: TimelineToolOperation[] = [];
+            let opIdx = 0;
+            for (const rawRow of usage.rows) {
+              if (!rawRow || typeof rawRow !== "object") continue;
+              const row = rawRow as Record<string, unknown>;
+              const kind = String(row.kind ?? "");
+              if (kind === "command" || kind === "tool" || kind === "operation") {
+                opIdx += 1;
+                const title = String(row.title ?? row.command ?? row.toolName ?? kind).trim();
+                const output = String(row.output ?? row.summary ?? row.message ?? "").trim();
+                if (title || output) {
+                  ops.push({ id: `op_${opIdx}`, title, output });
+                }
+              }
+            }
+            if (ops.length > 0) {
+              const pruned = await pruneTimelineOperationsWithJev(
+                ops,
+                summaryRes.handoff?.currentState || loc.threadTitle || "",
+                {
+                  apiKey: jevResolved.key,
+                  baseUrl: this.cachedSettings.jevBaseUrl,
+                  model: this.cachedSettings.jevModel,
+                },
+                this.fetchImpl,
+              );
+              if (pruned.keptMarkdown) {
+                const jevPath = joinRemote(
+                  loc.workspacePath,
+                  ".bb/chats",
+                  threadId,
+                  `notes/jev_${threadId}.md`,
+                );
+                await this.bb.sdk.files.write({
+                  hostId: loc.hostId,
+                  rootPath: loc.workspacePath,
+                  path: jevPath,
+                  content: `# Jev Preserved Operations · \`${threadId}\`\n\n${pruned.keptMarkdown}\n`,
+                  createParents: true,
+                });
+                await this.bb.storage.kv.set(
+                  `${PENDING_ARC_CLEAR_JEV_KV_PREFIX}${threadId}`,
+                  pruned.keptMarkdown,
+                );
+              }
+            }
+          }
+          await this.bb.storage.kv.set(
+            `${PENDING_SLASH_COMPACT_KV_PREFIX}${threadId}`,
+            Date.now(),
+          );
+          await clearFn({ threadId });
+          await this.bb.storage.kv.set(`${LAST_COMPACT_KV_PREFIX}${threadId}`, Date.now());
+          await this.checkAndDeliverPostCompactNotice(threadId);
+          return {
+            ok: true,
+            message: `${summaryRes.message} -> ARC full compaction (clearContext + reload) completed.`,
+            handoff: await this.getThreadHandoffView(threadId),
+          };
+        }
+      }
+
       let usedSlashFallback = false;
       try {
         await this.bb.sdk.threads.compact({ threadId });
@@ -885,7 +1233,14 @@ export class HandoffOrchestrator {
     const file = await this.repo.readHandoff(loc);
     if (!file.exists || !file.markdown.trim()) return false;
 
-    const noticeText = buildPostCompactSystemNotice({
+    const pendingJevOps = await this.bb.storage.kv.get<string>(
+      `${PENDING_ARC_CLEAR_JEV_KV_PREFIX}${threadId}`,
+    );
+    if (pendingJevOps) {
+      await this.bb.storage.kv.delete(`${PENDING_ARC_CLEAR_JEV_KV_PREFIX}${threadId}`);
+    }
+
+    const baseNoticeText = buildPostCompactSystemNotice({
       threadId,
       handoffPath: loc.handoffPath,
       workspaceAgentsPath: loc.workspaceAgentsPath,
@@ -894,6 +1249,9 @@ export class HandoffOrchestrator {
       handoffMarkdown: file.markdown,
       revision: file.parsed.revision,
     });
+    const noticeText = pendingJevOps
+      ? `${baseNoticeText}\n\n## Jev Preserved Tool Operations\n${pendingJevOps}`
+      : baseNoticeText;
 
     const vkNoticeFn = (
       this.bb.sdk.threads as unknown as {

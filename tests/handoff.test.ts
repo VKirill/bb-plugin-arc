@@ -51,10 +51,22 @@ function createFakeBbHarness() {
       plugins: {
         async callRpc({ method, input }: { pluginId: string; method: string; input: Record<string, unknown> }) {
           if (method === "env_list") {
-            return { variables: [{ name: "OPENROUTER_API_KEY" }] };
+            return {
+              variables: [
+                { name: "OPENROUTER_API_KEY" },
+                { name: "TYPESAFE_API_KEY" },
+                { name: "GEMINI_API_KEY" },
+              ],
+            };
           }
           if (method === "env_get_value" && input.name === "OPENROUTER_API_KEY") {
             return { value: "sk-or-test-key" };
+          }
+          if (method === "env_get_value" && input.name === "TYPESAFE_API_KEY") {
+            return { value: "ts-jev-test-key" };
+          }
+          if (method === "env_get_value" && input.name === "GEMINI_API_KEY") {
+            return { value: "gem-test-key" };
           }
           throw new Error("unknown rpc");
         },
@@ -126,6 +138,14 @@ function createFakeBbHarness() {
         }) {
           vkNotices.push(notice);
           return true;
+        },
+      },
+      hosts: {
+        async list() {
+          return [{ id: "host_mini", status: "online", online: true }];
+        },
+        async directory() {
+          return { directory: "/Users/vechkasov" };
         },
       },
       environments: {
@@ -392,5 +412,66 @@ describe("OpenRouter summarizer & multi-thread HandoffOrchestrator", () => {
     assert.equal(postFallbackInjected, true);
     assert.equal(harness.vkNotices.length, 2);
     assert.equal(harness.vkNotices[1]!.threadId, "thr_plain_agy");
+  });
+
+  it("tests Jev API, syncs ~/.typesafe_key to connected hosts, and supports Gemini/Custom summary URLs", async () => {
+    const harness = createFakeBbHarness();
+    const seenRequests: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const fakeFetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      const urlStr = String(url);
+      const body = JSON.parse(String(init?.body ?? "{}"));
+      seenRequests.push({ url: urlStr, body });
+      if (urlStr.includes("typesafe.ai")) {
+        return new Response(
+          JSON.stringify({ answers: { call_probe_1: { noul: 0.87 } } }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          model: "gemini-2.5-flash",
+          choices: [
+            {
+              message: {
+                content:
+                  "<current_state>\n### Goal\n- Test Gemini\n</current_state>\n<milestone>\n- OK\n</milestone>",
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as typeof fetch;
+
+    const orchestrator = new HandoffOrchestrator(
+      harness.bb,
+      {
+        getManualKey: async () => "",
+        setManualKey: async () => {},
+      },
+      fakeFetch,
+    );
+    await orchestrator.init();
+
+    const jevProbe = await orchestrator.testJevConnection();
+    assert.equal(jevProbe.ok, true);
+    assert.equal(jevProbe.syncedHosts, 1);
+    assert.equal(harness.files.get("/Users/vechkasov/.typesafe_key"), "ts-jev-test-key\n");
+
+    await orchestrator.saveSettings({
+      summaryBackend: "gemini",
+      openRouterModel: "gemini-2.5-flash",
+      openRouterKeyCatalog: "GEMINI_API_KEY",
+    });
+    const gemProbe = await orchestrator.testModelConnection();
+    assert.equal(gemProbe.ok, true);
+    const lastReq = seenRequests[seenRequests.length - 1]!;
+    assert.equal(
+      lastReq.url,
+      "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+    );
+    // OpenRouter-only parameters must NOT be sent to strict Gemini/OpenAI endpoints
+    assert.equal("reasoning" in lastReq.body, false);
+    assert.equal("provider" in lastReq.body, false);
   });
 });

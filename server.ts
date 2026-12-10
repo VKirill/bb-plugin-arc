@@ -7,17 +7,22 @@ import { HandoffOrchestrator } from "./src/modules/handoff/services/handoff-orch
 export { rpcContract } from "./contract.js";
 
 const MANUAL_KEY_KV_FALLBACK = "secret:openrouter-api-key";
+const MANUAL_JEV_KEY_KV_FALLBACK = "secret:typesafe-api-key";
 
-function createSecretKeyAccessor(bb: BbPluginApi): {
-  getManualKey: () => Promise<string>;
-  setManualKey: (val: string) => Promise<void>;
+function createNamedSecretAccessor(
+  bb: BbPluginApi,
+  filename: string,
+  kvFallbackKey: string,
+): {
+  getKey: () => Promise<string>;
+  setKey: (val: string) => Promise<void>;
 } {
   const dataDir = (bb.server as unknown as { experimental_dataDir?: string })?.experimental_dataDir;
   if (typeof dataDir === "string" && dataDir.trim()) {
     const secretDir = path.join(dataDir, "secrets");
-    const secretFile = path.join(secretDir, "openrouter_api_key");
+    const secretFile = path.join(secretDir, filename);
     return {
-      async getManualKey() {
+      async getKey() {
         try {
           if (!existsSync(secretFile)) return "";
           return readFileSync(secretFile, "utf8").trim();
@@ -25,29 +30,35 @@ function createSecretKeyAccessor(bb: BbPluginApi): {
           return "";
         }
       },
-      async setManualKey(val: string) {
+      async setKey(val: string) {
         mkdirSync(secretDir, { recursive: true, mode: 0o700 });
         writeFileSync(secretFile, val.trim(), { mode: 0o600 });
       },
     };
   }
   return {
-    async getManualKey() {
-      return ((await bb.storage.kv.get<string>(MANUAL_KEY_KV_FALLBACK)) ?? "").trim();
+    async getKey() {
+      return ((await bb.storage.kv.get<string>(kvFallbackKey)) ?? "").trim();
     },
-    async setManualKey(val: string) {
+    async setKey(val: string) {
       if (!val.trim()) {
-        await bb.storage.kv.delete(MANUAL_KEY_KV_FALLBACK);
+        await bb.storage.kv.delete(kvFallbackKey);
       } else {
-        await bb.storage.kv.set(MANUAL_KEY_KV_FALLBACK, val.trim());
+        await bb.storage.kv.set(kvFallbackKey, val.trim());
       }
     },
   };
 }
 
 export default async function plugin(bb: BbPluginApi) {
-  const secretAccessor = createSecretKeyAccessor(bb);
-  const orchestrator = new HandoffOrchestrator(bb, secretAccessor);
+  const summarySecret = createNamedSecretAccessor(bb, "openrouter_api_key", MANUAL_KEY_KV_FALLBACK);
+  const jevSecret = createNamedSecretAccessor(bb, "typesafe_api_key", MANUAL_JEV_KEY_KV_FALLBACK);
+  const orchestrator = new HandoffOrchestrator(bb, {
+    getManualKey: summarySecret.getKey,
+    setManualKey: summarySecret.setKey,
+    getManualJevKey: jevSecret.getKey,
+    setManualJevKey: jevSecret.setKey,
+  });
   await orchestrator.init();
 
   bb.events.on("thread.idle", ({ thread }) => {
@@ -87,6 +98,7 @@ export default async function plugin(bb: BbPluginApi) {
       return orchestrator.saveSettings(parsed);
     },
     testModelConnection: async () => orchestrator.testModelConnection(),
+    testJevConnection: async () => orchestrator.testJevConnection(),
     getThreadHandoff: async ({ threadId }) => orchestrator.getThreadHandoffView(threadId),
     saveOwnerNotes: async ({ threadId, ownerPinned }) =>
       orchestrator.saveOwnerNotes(threadId, ownerPinned),
@@ -144,8 +156,12 @@ export default async function plugin(bb: BbPluginApi) {
           autoCompactEnabled: s.autoCompactEnabled,
           thresholdPercent: s.thresholdPercent,
           cooldownMinutes: s.cooldownMinutes,
+          compactionEngine: s.compactionEngine,
+          jevKeySource: s.jevKeySource,
           postCompactInjectEnabled: s.postCompactInjectEnabled,
           injectMode: s.injectMode,
+          summaryBackend: s.summaryBackend,
+          summaryBaseUrl: s.summaryBaseUrl,
           model: s.openRouterModel,
           provider: s.openRouterProvider,
           keySource: s.keySource,
@@ -155,9 +171,10 @@ export default async function plugin(bb: BbPluginApi) {
           stdout: json
             ? JSON.stringify(summary, null, 2)
             : [
-                `auto-compact: ${s.autoCompactEnabled ? "on" : "off"} (threshold ${s.thresholdPercent}%, cooldown ${s.cooldownMinutes}m)`,
+                `auto-compact: ${s.autoCompactEnabled ? "on" : "off"} (threshold ${s.thresholdPercent}%, cooldown ${s.cooldownMinutes}m, engine: ${s.compactionEngine})`,
+                `jev: ${s.jevModel} @ ${s.jevBaseUrl} (key: ${s.jevKeySource}, sync-hosts: ${s.syncJevKeyToHosts ? "on" : "off"})`,
                 `post-compact inject: ${s.postCompactInjectEnabled ? `on (${s.injectMode})` : "off"}`,
-                `summarizer: ${s.openRouterModel} via ${s.openRouterProvider || "auto"} (key: ${s.keySource})`,
+                `summarizer: [${s.summaryBackend}] ${s.openRouterModel} @ ${s.summaryBaseUrl} (key: ${s.keySource})`,
               ].join("\n"),
         };
       }

@@ -4,6 +4,18 @@ import { z } from "zod";
 export const INJECT_MODES = ["immediate", "next_turn"] as const;
 export type InjectMode = (typeof INJECT_MODES)[number];
 
+export const COMPACTION_ENGINES = ["jev_cli", "native_cli", "arc_clear"] as const;
+export type CompactionEngine = (typeof COMPACTION_ENGINES)[number];
+
+export const SUMMARY_BACKENDS = [
+  "openrouter",
+  "gemini",
+  "openai",
+  "custom",
+  "disabled",
+] as const;
+export type SummaryBackend = (typeof SUMMARY_BACKENDS)[number];
+
 export const handoffSettingsViewSchema = z.object({
   autoCompactEnabled: z.boolean(),
   thresholdPercent: z.number().int().min(50).max(95),
@@ -11,6 +23,18 @@ export const handoffSettingsViewSchema = z.object({
   postCompactInjectEnabled: z.boolean(),
   injectMode: z.enum(INJECT_MODES),
   skipHiddenThreads: z.boolean(),
+  // Compaction system & Jev settings
+  compactionEngine: z.enum(COMPACTION_ENGINES),
+  jevBaseUrl: z.string(),
+  jevModel: z.string(),
+  jevKeyCatalog: z.string(),
+  hasManualJevKey: z.boolean(),
+  hasResolvedJevKey: z.boolean(),
+  jevKeySource: z.enum(["catalog", "manual", "env", "none"]),
+  syncJevKeyToHosts: z.boolean(),
+  // Summary LLM backend & URL settings
+  summaryBackend: z.enum(SUMMARY_BACKENDS),
+  summaryBaseUrl: z.string(),
   openRouterModel: z.string(),
   openRouterProvider: z.string(),
   openRouterKeyCatalog: z.string(),
@@ -32,6 +56,14 @@ export const saveSettingsInputSchema = z.object({
   postCompactInjectEnabled: z.boolean().optional(),
   injectMode: z.enum(INJECT_MODES).optional(),
   skipHiddenThreads: z.boolean().optional(),
+  compactionEngine: z.enum(COMPACTION_ENGINES).optional(),
+  jevBaseUrl: z.string().max(400).optional(),
+  jevModel: z.string().max(120).optional(),
+  jevKeyCatalog: z.string().max(200).optional(),
+  manualJevApiKey: z.string().max(500).nullable().optional(),
+  syncJevKeyToHosts: z.boolean().optional(),
+  summaryBackend: z.enum(SUMMARY_BACKENDS).optional(),
+  summaryBaseUrl: z.string().max(400).optional(),
   openRouterModel: z.string().min(1).max(200).optional(),
   openRouterProvider: z.string().max(200).optional(),
   openRouterKeyCatalog: z.string().max(200).optional(),
@@ -88,6 +120,16 @@ export const rpcContract = defineRpcContract({
       provider: z.string().nullable(),
       model: z.string().nullable(),
       latencyMs: z.number(),
+      message: z.string(),
+    }),
+  },
+  testJevConnection: {
+    input: z.object({}).strict(),
+    output: z.object({
+      ok: z.boolean(),
+      model: z.string().nullable(),
+      latencyMs: z.number(),
+      syncedHosts: z.number(),
       message: z.string(),
     }),
   },

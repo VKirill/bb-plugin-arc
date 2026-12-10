@@ -1,10 +1,22 @@
+import type { SummaryBackend } from "../../../../contract.js";
 import { parseSummarizerModelOutput } from "../models/handoff-document.js";
+
+export const SUMMARY_BACKEND_DEFAULT_URLS: Record<
+  Exclude<SummaryBackend, "disabled">,
+  string
+> = {
+  openrouter: "https://openrouter.ai/api/v1",
+  gemini: "https://generativelanguage.googleapis.com/v1beta/openai",
+  openai: "https://api.openai.com/v1",
+  custom: "http://127.0.0.1:11434/v1",
+};
 
 export interface OpenRouterSummarizerConfig {
   apiKey: string;
   model: string;
   providerOrder: string[];
   systemPrompt: string;
+  backend?: SummaryBackend;
   timeoutMs?: number;
   baseUrl?: string;
 }
@@ -26,20 +38,33 @@ export interface OpenRouterSummaryFailure {
 
 export type OpenRouterSummaryResult = OpenRouterSummaryOutcome | OpenRouterSummaryFailure;
 
+function resolveEffectiveBaseUrl(backend?: SummaryBackend, baseUrl?: string): string {
+  const cleaned = (baseUrl ?? "").trim().replace(/\/+$/, "");
+  if (cleaned) return cleaned;
+  if (backend && backend !== "disabled") {
+    return SUMMARY_BACKEND_DEFAULT_URLS[backend];
+  }
+  return SUMMARY_BACKEND_DEFAULT_URLS.openrouter;
+}
+
 export async function generateSummaryViaOpenRouter(
   userPrompt: string,
   config: OpenRouterSummarizerConfig,
   fetchImpl: typeof fetch = fetch,
 ): Promise<OpenRouterSummaryResult> {
   const startedAt = Date.now();
-  const baseUrl = (config.baseUrl ?? "https://openrouter.ai/api/v1").replace(/\/+$/, "");
+  const baseUrl = resolveEffectiveBaseUrl(config.backend, config.baseUrl);
+  const isOpenRouter =
+    config.backend === "openrouter" ||
+    (!config.backend && baseUrl.includes("openrouter.ai")) ||
+    baseUrl.includes("openrouter.ai");
+
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), config.timeoutMs ?? 30_000);
 
   try {
     const payload: Record<string, unknown> = {
       model: config.model.trim(),
-      reasoning: { enabled: false },
       temperature: 0.2,
       max_tokens: 2200,
       messages: [
@@ -48,31 +73,45 @@ export async function generateSummaryViaOpenRouter(
       ],
     };
 
-    const providers = config.providerOrder.map((p) => p.trim()).filter(Boolean);
-    if (providers.length > 0) {
-      payload.provider = {
-        order: providers,
-        allow_fallbacks: true,
-      };
+    if (isOpenRouter) {
+      payload.reasoning = { enabled: false };
+      const providers = config.providerOrder.map((p) => p.trim()).filter(Boolean);
+      if (providers.length > 0) {
+        payload.provider = {
+          order: providers,
+          allow_fallbacks: true,
+        };
+      }
     }
 
-    const response = await fetchImpl(`${baseUrl}/chat/completions`, {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+    };
+    if (config.apiKey.trim()) {
+      headers.Authorization = `Bearer ${config.apiKey.trim()}`;
+    }
+    if (isOpenRouter) {
+      headers["HTTP-Referer"] = "https://getbb.app";
+      headers["X-Title"] = "BB ARC";
+    }
+
+    const endpoint = baseUrl.endsWith("/chat/completions")
+      ? baseUrl
+      : `${baseUrl}/chat/completions`;
+
+    const response = await fetchImpl(endpoint, {
       method: "POST",
-      headers: {
-        Authorization: `Bearer ${config.apiKey.trim()}`,
-        "Content-Type": "application/json",
-        "HTTP-Referer": "https://getbb.app",
-        "X-Title": "BB Context Handoff",
-      },
+      headers,
       body: JSON.stringify(payload),
       signal: controller.signal,
     });
 
     const latencyMs = Date.now() - startedAt;
     if (!response.ok) {
+      const errText = (await response.text().catch(() => "")).slice(0, 180);
       return {
         ok: false,
-        reason: `OpenRouter HTTP ${response.status}`,
+        reason: `LLM HTTP ${response.status}${errText ? `: ${errText}` : ""}`,
         latencyMs,
       };
     }
@@ -87,17 +126,26 @@ export async function generateSummaryViaOpenRouter(
     if (!parsed) {
       return {
         ok: false,
-        reason: "OpenRouter returned empty or unparseable handoff blocks",
+        reason: "Endpoint returned empty or unparseable <current_state> blocks",
         latencyMs,
       };
     }
+
+    const fallbackProviderLabel =
+      config.backend === "gemini"
+        ? "Gemini"
+        : config.backend === "openai"
+          ? "OpenAI"
+          : config.backend === "custom"
+            ? "Custom"
+            : "OpenRouter";
 
     return {
       ok: true,
       currentState: parsed.currentState,
       milestone: parsed.milestone,
-      provider: typeof json.provider === "string" ? json.provider : null,
-      model: typeof json.model === "string" ? json.model : null,
+      provider: typeof json.provider === "string" ? json.provider : fallbackProviderLabel,
+      model: typeof json.model === "string" ? json.model : config.model.trim(),
       latencyMs,
     };
   } catch (error) {
@@ -112,7 +160,10 @@ export async function generateSummaryViaOpenRouter(
 }
 
 export async function probeOpenRouterModel(
-  config: Pick<OpenRouterSummarizerConfig, "apiKey" | "model" | "providerOrder" | "baseUrl">,
+  config: Pick<
+    OpenRouterSummarizerConfig,
+    "apiKey" | "model" | "providerOrder" | "baseUrl" | "backend"
+  >,
   fetchImpl: typeof fetch = fetch,
 ): Promise<{
   ok: boolean;
@@ -122,11 +173,11 @@ export async function probeOpenRouterModel(
   message: string;
 }> {
   const res = await generateSummaryViaOpenRouter(
-    "Сформируй тестовый ответ:\n<current_state>\n### Цель треда\n- Проверка связи\n</current_state>\n<milestone>\n- Связь с моделью успешно проверена.\n</milestone>",
+    "Return a connectivity test block:\n<current_state>\n### Goal\n- Connectivity probe\n</current_state>\n<milestone>\n- Verified endpoint.\n</milestone>",
     {
       ...config,
       systemPrompt:
-        "Верни строго два XML-блока <current_state>...</current_state> и <milestone>...</milestone> на русском языке.",
+        "Return strictly two XML blocks <current_state>...</current_state> and <milestone>...</milestone> in concise English.",
       timeoutMs: 15_000,
     },
     fetchImpl,
@@ -145,6 +196,6 @@ export async function probeOpenRouterModel(
     provider: res.provider,
     model: res.model,
     latencyMs: res.latencyMs,
-    message: `OK (${res.provider ?? "OpenRouter"} · ${res.model ?? config.model} · ${res.latencyMs} ms)`,
+    message: `OK (${res.provider ?? "LLM"} · ${res.model ?? config.model} · ${res.latencyMs} ms)`,
   };
 }
