@@ -397,7 +397,7 @@ export default definePluginApp((app) => {
   const locale = detectLocale();
 
   app.slots.settingsSection({
-    id: "context-handoff-settings",
+    id: "arc-settings",
     title: t("sectionTitle", locale),
     description: t("sectionDescription", locale),
     component: ContextHandoffSettings,

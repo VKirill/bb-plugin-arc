@@ -53,7 +53,7 @@ export default async function plugin(bb: BbPluginApi) {
   bb.events.on("thread.idle", ({ thread }) => {
     void orchestrator.handleThreadSettled(thread.id, "idle").catch((error: unknown) => {
       bb.log.warn(
-        `context-handoff: idle handler failed for ${thread.id}: ${error instanceof Error ? error.message : String(error)}`,
+        `arc: idle handler failed for ${thread.id}: ${error instanceof Error ? error.message : String(error)}`,
       );
     });
   });
@@ -61,7 +61,7 @@ export default async function plugin(bb: BbPluginApi) {
   bb.events.on("thread.failed", ({ thread }) => {
     void orchestrator.handleThreadSettled(thread.id, "failed").catch((error: unknown) => {
       bb.log.warn(
-        `context-handoff: failed handler error for ${thread.id}: ${error instanceof Error ? error.message : String(error)}`,
+        `arc: failed handler error for ${thread.id}: ${error instanceof Error ? error.message : String(error)}`,
       );
     });
   });
@@ -99,35 +99,35 @@ export default async function plugin(bb: BbPluginApi) {
 
   const usageText = [
     "Usage:",
-    "  bb context-handoff status [--json]",
-    "  bb context-handoff show [thread-id] [--json]",
-    "  bb context-handoff refresh [thread-id] [--json]",
-    "  bb context-handoff compact [thread-id] [--json]",
+    "  bb arc status [--json]",
+    "  bb arc show [thread-id] [--json]",
+    "  bb arc refresh [thread-id] [--json]",
+    "  bb arc compact [thread-id] [--json]",
   ].join("\n");
 
   bb.cli.register({
-    name: "context-handoff",
-    summary: "Manage thread-isolated rolling handoff.md summaries and Jev auto-compaction",
+    name: "arc",
+    summary: "ARC (Auto-Reload & Compact): manage per-thread summary_<id>.md and Jev auto-compaction",
     commands: [
       {
         name: "status",
-        summary: "Show current Context Handoff & Auto-Compact settings",
-        usage: "bb context-handoff status [--json]",
+        summary: "Show current ARC (Auto-Reload & Compact) settings",
+        usage: "bb arc status [--json]",
       },
       {
         name: "show",
-        summary: "Show a thread's isolated handoff.md status and content",
-        usage: "bb context-handoff show [thread-id] [--json]",
+        summary: "Show a thread's isolated summary_<id>.md status and content",
+        usage: "bb arc show [thread-id] [--json]",
       },
       {
         name: "refresh",
-        summary: "Generate or update the thread's rolling handoff.md via Qwen4-35B",
-        usage: "bb context-handoff refresh [thread-id] [--json]",
+        summary: "Generate or update the thread's rolling summary_<id>.md via Qwen4-35B",
+        usage: "bb arc refresh [thread-id] [--json]",
       },
       {
         name: "compact",
-        summary: "Update handoff.md and trigger native CLI compaction immediately",
-        usage: "bb context-handoff compact [thread-id] [--json]",
+        summary: "Update summary_<id>.md and trigger native CLI compaction immediately",
+        usage: "bb arc compact [thread-id] [--json]",
       },
     ],
     async run(argv, ctx) {
@@ -178,7 +178,7 @@ export default async function plugin(bb: BbPluginApi) {
                 `File: ${view.handoffPath ?? "(no workspace)"}`,
                 `Stage: #${view.revision} · Context: ${view.usagePercent !== null ? `${view.usagePercent.toFixed(1)}%` : "n/a"}`,
                 "",
-                view.fullMarkdown || "(handoff.md not created yet)",
+                view.fullMarkdown || "(summary file not created yet)",
               ].join("\n"),
         };
       }

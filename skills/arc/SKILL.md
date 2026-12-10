@@ -1,9 +1,9 @@
 ---
-name: context-handoff
-description: "Maintain and reload the thread-isolated rolling English summary (.bb/chats/<threadId>/notes/summary_<threadId>.md) across context compactions, preserving owner-pinned notes, accumulating decisions, and reloading root + workspace AGENTS.md."
+name: arc
+description: "ARC (Auto-Reload & Compact): maintain and reload the thread-isolated rolling English summary (.bb/chats/<threadId>/notes/summary_<threadId>.md) across context compactions, preserving owner-pinned notes, accumulating decisions, and reloading root + workspace AGENTS.md."
 ---
 
-# Thread Rolling Summary (`.bb/chats/<threadId>/notes/summary_<threadId>.md`)
+# ARC — Auto-Reload & Compact (`.bb/chats/<threadId>/notes/summary_<threadId>.md`)
 
 Every BB thread owns an isolated summary file inside its workspace:
 `<workspace>/.bb/chats/<threadId>/notes/summary_<threadId>.md` (where `<threadId>` is `$BB_THREAD_ID`, e.g. `summary_thr_x2xr3t39eb.md`).

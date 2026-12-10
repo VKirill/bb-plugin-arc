@@ -1,6 +1,6 @@
-# Context Handoff & Auto-Compact — Overview
+# ARC (Auto-Reload & Compact) — Overview
 
-Maintains a thread-isolated rolling handoff summary at `<workspace>/.bb/chats/<threadId>/notes/handoff.md` across repeated context compactions, runs automatic threshold compaction on idle/failed threads, and re-injects `handoff.md` + `AGENTS.md` reload instructions immediately after compaction.
+Maintains a thread-isolated token-lean English summary at `<workspace>/.bb/chats/<threadId>/notes/summary_<threadId>.md` across repeated context compactions, runs automatic threshold compaction on idle/failed threads, and re-injects `summary_<threadId>.md` + `AGENTS.md` reload instructions immediately after compaction.
 
 ## Requirements
 

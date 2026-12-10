@@ -1,31 +1,29 @@
-# Context Handoff & Auto-Compact (`bb-plugin-context-handoff`)
+# ARC — Auto-Reload & Compact (`bb-plugin-arc`)
 
-Thread-isolated rolling handoff summaries (`.bb/chats/<threadId>/notes/handoff.md`), threshold auto-compaction triggering native CLI Jev hooks, and post-compaction `AGENTS.md` + handoff reload for [BB](https://getbb.app).
+Token-lean English per-thread summaries (`.bb/chats/<threadId>/notes/summary_<threadId>.md`), threshold auto-compaction triggering native CLI Jev hooks across all providers, and automatic post-compaction `AGENTS.md` + summary reload for [BB](https://getbb.app).
 
 ## Features
 
-- **Parallel-thread safe:** Each BB thread writes and reads its own `<workspace>/.bb/chats/<threadId>/notes/handoff.md` (with revision backups in `notes/handoff-history/compact-00N.md`), so 2–4 simultaneous threads in the same project never collide.
-- **Rolling cumulative updates across 2–3+ compactions:**
-  - `## Закреплено владельцем` (`owner-pinned`) is preserved byte-for-byte in code and never overwritten.
-  - `## Текущее состояние задачи` (`current-state`) accumulates architectural decisions and constraints while refreshing active status, next steps, and key touched files.
-  - `## Хронология этапов` (`compact-history`) appends a concise 3–5 bullet milestone entry (`Этап #1`, `Этап #2`, `Этап #3`, …) on every compaction.
+- **Parallel-thread safe:** Each BB thread owns `<workspace>/.bb/chats/<threadId>/notes/summary_<threadId>.md` (with snapshots in `notes/summary-history/compact-00N.md`), so 2–4 simultaneous threads in the same repo never collide.
+- **Token-lean English rolling updates across 1..N compactions:**
+  - `## Owner Pinned` (`owner-pinned`) is preserved byte-for-byte in code and never overwritten.
+  - `## Current Task State` (`current-state`) accumulates architectural decisions and constraints while refreshing active status, next steps, and touched files in compact English.
+  - `## Milestone Log` (`compact-history`) appends `### Stage #1`, `### Stage #2`, `### Stage #3`… on every compaction.
 - **Fast OpenRouter generation:** Uses `qwen/qwen4-35b-a3b` routed to `primeintellect/fp8` (`reasoning.enabled: false`), resolving `OPENROUTER_API_KEY` automatically from `bb-plugin-env-catalog` or manual plugin secret storage.
-- **Hybrid Jev compaction + Post-compact reload:** Triggers native `bb.sdk.threads.compact` once idle context usage reaches your configured `%` threshold (invoking fast Jev inside each CLI), then delivers the refreshed `handoff.md` plus mandatory instructions to re-read root `~/AGENTS.md` and workspace `<workspace>/AGENTS.md` (and supplement `handoff.md` if any nuance was missed).
+- **Zero chat UI clutter:** Runs headlessly in threads with configuration neatly tucked in `Settings → ARC`.
+- **Native Jev compaction + Post-compact reload:** Triggers `bb.sdk.threads.compact` once idle context usage reaches your configured `%` threshold, then delivers the refreshed `summary_<threadId>.md` plus mandatory instructions to re-read root `~/AGENTS.md` and workspace `<workspace>/AGENTS.md`.
 
 ## CLI
 
 ```sh
-bb context-handoff status [--json]
-bb context-handoff show [thread-id] [--json]
-bb context-handoff refresh [thread-id] [--json]
-bb context-handoff compact [thread-id] [--json]
+bb arc status [--json]
+bb arc show [thread-id] [--json]
+bb arc refresh [thread-id] [--json]
+bb arc compact [thread-id] [--json]
 ```
 
-## Development
+## Install
 
 ```sh
-npm ci
-npm run typecheck
-npm test
-bb plugin build
+bb plugin install git:https://github.com/VKirill/bb-plugin-arc.git@^0.2.0
 ```

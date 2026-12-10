@@ -142,7 +142,7 @@ export class WorkspaceHandoffRepository {
       } catch (error) {
         if (!isMissingFileError(error)) {
           this.bb.log.warn(
-            `context-handoff: failed reading ${candidatePath}: ${error instanceof Error ? error.message : String(error)}`,
+            `arc: failed reading ${candidatePath}: ${error instanceof Error ? error.message : String(error)}`,
           );
         }
       }
@@ -176,7 +176,7 @@ export class WorkspaceHandoffRepository {
         });
       } catch (error) {
         this.bb.log.warn(
-          `context-handoff: failed writing revision archive ${archivePath}: ${error instanceof Error ? error.message : String(error)}`,
+          `arc: failed writing revision archive ${archivePath}: ${error instanceof Error ? error.message : String(error)}`,
         );
       }
     }

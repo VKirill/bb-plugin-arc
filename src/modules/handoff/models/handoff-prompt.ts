@@ -112,7 +112,7 @@ export function buildPostCompactSystemNotice(input: BuildPostCompactNoticeInput)
   const handoffRef = input.handoffPath ?? `.bb/chats/${input.threadId}/notes/summary_${input.threadId}.md`;
 
   return [
-    `[Thread Summary · Post-Compaction Reload (Stage #${input.revision}, thread \`${input.threadId}\`)]`,
+    `[ARC · Post-Compaction Reload (Stage #${input.revision}, thread \`${input.threadId}\`)]`,
     ``,
     `REQUIRED BEFORE CONTINUING:`,
     `1. Re-read rule files if not already fresh in context:`,

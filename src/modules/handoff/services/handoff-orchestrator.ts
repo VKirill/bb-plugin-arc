@@ -603,7 +603,7 @@ export class HandoffOrchestrator {
         summarySource = `${llmRes.provider ?? "OpenRouter"}/${llmRes.model ?? this.cachedSettings.openRouterModel}`;
       } else {
         this.bb.log.warn(
-          `context-handoff: OpenRouter summary fallback on ${threadId}: ${llmRes.reason}`,
+          `arc: OpenRouter summary fallback on ${threadId}: ${llmRes.reason}`,
         );
       }
     }
@@ -682,7 +682,7 @@ export class HandoffOrchestrator {
       }
 
       await this.bb.storage.kv.set(`${LAST_COMPACT_KV_PREFIX}${threadId}`, Date.now());
-      this.bb.log.info(`context-handoff: compacted ${threadId} (${trigger}).`);
+      this.bb.log.info(`arc: compacted ${threadId} (${trigger}).`);
       return {
         ok: true,
         message: `${summaryRes.message} -> Jev compaction triggered.`,
@@ -826,7 +826,7 @@ export class HandoffOrchestrator {
         await vkNoticeFn({
           threadId,
           text: noticeText,
-          label: `Thread Summary · Stage #${file.parsed.revision} + AGENTS.md`,
+          label: `ARC · Stage #${file.parsed.revision} + AGENTS.md`,
           mode: "queue",
         });
         // Prevent immediate auto-compact re-trigger right after post-compact reload turn
@@ -834,7 +834,7 @@ export class HandoffOrchestrator {
         return true;
       } catch (error) {
         this.bb.log.warn(
-          `context-handoff: vkSystemNotice failed for ${threadId}: ${error instanceof Error ? error.message : String(error)}`,
+          `arc: vkSystemNotice failed for ${threadId}: ${error instanceof Error ? error.message : String(error)}`,
         );
       }
     }
@@ -870,7 +870,7 @@ export class HandoffOrchestrator {
         await vkNoticeFn({
           threadId,
           text: pending.text,
-          label: `Thread Summary · Stage #${pending.revision} + AGENTS.md`,
+          label: `ARC · Stage #${pending.revision} + AGENTS.md`,
           mode: "steer",
         });
       } catch {

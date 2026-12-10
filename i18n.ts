@@ -4,9 +4,9 @@ export type Locale = "ru" | "en";
 
 const COPY = {
   ru: {
-    sectionTitle: "Context Handoff и Авто-компакт",
+    sectionTitle: "ARC",
     sectionDescription:
-      "По-тредовое саммери (.bb/chats/<threadId>/notes/summary_<threadId>.md на английском через Qwen4-35B на PrimeIntellect FP8), авто-компакт по порогу с Jev и перезагрузка AGENTS.md после сжатия.",
+      "ARC (Auto-Reload & Compact) — английское саммери треда (.bb/chats/<id>/notes/summary_<id>.md через Qwen4-35B на PrimeIntellect FP8), авто-компакт по порогу с Jev и перезагрузка AGENTS.md после сжатия.",
     infoSectionTitle: "Саммери чата (Context Handoff)",
     badgeTitle: "Саммери и компакт контекста",
     autoCompactLabel: "Авто-компакт на idle по порогу окна",
@@ -38,7 +38,7 @@ const COPY = {
     resetPrompt: "Сбросить к эталону",
     saveSettings: "Сохранить настройки",
     saving: "Сохранение…",
-    savedToast: "Настройки Context Handoff сохранены",
+    savedToast: "Настройки ARC сохранены",
     refreshSummary: "Обновить саммери",
     refreshingSummary: "Генерация…",
     compactWithSummary: "Саммери + Компакт",
@@ -56,9 +56,9 @@ const COPY = {
     contextLabel: "Контекст",
   },
   en: {
-    sectionTitle: "Context Handoff & Auto-Compact",
+    sectionTitle: "ARC",
     sectionDescription:
-      "Thread-isolated rolling summary (.bb/chats/<threadId>/notes/handoff.md via Qwen4-35B on PrimeIntellect FP8), Jev-backed threshold auto-compaction, and post-compact AGENTS.md reload.",
+      "ARC (Auto-Reload & Compact) — token-lean English thread summary (.bb/chats/<id>/notes/summary_<id>.md via Qwen4-35B on PrimeIntellect FP8), Jev-backed threshold auto-compaction, and post-compact AGENTS.md reload.",
     infoSectionTitle: "Thread Handoff Summary",
     badgeTitle: "Context Handoff & Compact",
     autoCompactLabel: "Auto-compact idle threads at context threshold",
@@ -90,7 +90,7 @@ const COPY = {
     resetPrompt: "Reset to default",
     saveSettings: "Save settings",
     saving: "Saving…",
-    savedToast: "Context Handoff settings saved",
+    savedToast: "ARC settings saved",
     refreshSummary: "Refresh summary",
     refreshingSummary: "Generating…",
     compactWithSummary: "Summary + Compact",

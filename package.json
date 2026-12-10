@@ -1,13 +1,13 @@
 {
-  "name": "bb-plugin-context-handoff",
-  "version": "0.1.4",
-  "description": "Thread-isolated pre-compaction rolling summary (.bb/chats/<threadId>/notes/handoff.md via OpenRouter Qwen4-35B on PrimeIntellect FP8), threshold auto-compaction, and post-compaction AGENTS.md + handoff reload.",
+  "name": "bb-plugin-arc",
+  "version": "0.2.0",
+  "description": "ARC (Auto-Reload & Compact) — token-lean English per-thread summaries (notes/summary_<threadId>.md via OpenRouter Qwen4-35B on PrimeIntellect FP8), threshold Jev auto-compaction, and post-compaction AGENTS.md reload.",
   "keywords": [
     "bb",
     "bb-plugin",
+    "arc",
     "compaction",
     "context",
-    "handoff",
     "summary",
     "openrouter",
     "qwen",
@@ -20,10 +20,10 @@
     "bbPluginSdk": ">=0.6.49"
   },
   "bb": {
-    "name": "Context Handoff & Auto-Compact",
-    "description": "Maintains a thread-isolated rolling handoff summary at <workspace>/.bb/chats/<threadId>/notes/handoff.md across multiple compactions using OpenRouter (qwen/qwen4-35b-a3b on primeintellect/fp8), triggers native Jev-backed CLI compaction at a configurable context threshold, and automatically re-injects handoff.md plus AGENTS.md reload instructions after every compaction.",
+    "name": "ARC",
+    "description": "ARC (Auto-Reload & Compact): maintains a token-lean English thread summary at <workspace>/.bb/chats/<threadId>/notes/summary_<threadId>.md across multiple compactions via OpenRouter (qwen/qwen4-35b-a3b on primeintellect/fp8), triggers native Jev-backed CLI compaction at a configurable context threshold, and automatically re-injects summary_<threadId>.md plus AGENTS.md reload instructions after every compaction.",
     "branding": {
-      "icon": "./icons/context-handoff.svg"
+      "icon": "./icons/arc.svg"
     },
     "server": "./server.ts",
     "app": "./app.tsx",
@@ -56,11 +56,11 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/VKirill/bb-plugin-context-handoff.git"
+    "url": "git+https://github.com/VKirill/bb-plugin-arc.git"
   },
   "author": "Kirill Vechkasov",
-  "homepage": "https://github.com/VKirill/bb-plugin-context-handoff#readme",
+  "homepage": "https://github.com/VKirill/bb-plugin-arc#readme",
   "bugs": {
-    "url": "https://github.com/VKirill/bb-plugin-context-handoff/issues"
+    "url": "https://github.com/VKirill/bb-plugin-arc/issues"
   }
 }
