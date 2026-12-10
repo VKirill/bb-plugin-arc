@@ -1,0 +1,66 @@
+{
+  "name": "bb-plugin-context-handoff",
+  "version": "0.1.0",
+  "description": "Thread-isolated pre-compaction rolling summary (.bb/chats/<threadId>/notes/handoff.md via OpenRouter Qwen4-35B on PrimeIntellect FP8), threshold auto-compaction, and post-compaction AGENTS.md + handoff reload.",
+  "keywords": [
+    "bb",
+    "bb-plugin",
+    "compaction",
+    "context",
+    "handoff",
+    "summary",
+    "openrouter",
+    "qwen",
+    "agents-md"
+  ],
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "bb": ">=0.46",
+    "bbPluginSdk": ">=0.6.49"
+  },
+  "bb": {
+    "name": "Context Handoff & Auto-Compact",
+    "description": "Maintains a thread-isolated rolling handoff summary at <workspace>/.bb/chats/<threadId>/notes/handoff.md across multiple compactions using OpenRouter (qwen/qwen4-35b-a3b on primeintellect/fp8), triggers native Jev-backed CLI compaction at a configurable context threshold, and automatically re-injects handoff.md plus AGENTS.md reload instructions after every compaction.",
+    "branding": {
+      "icon": "./icons/context-handoff.svg"
+    },
+    "server": "./server.ts",
+    "app": "./app.tsx",
+    "skills": [
+      "skills"
+    ]
+  },
+  "bbMarketplace": {
+    "category": "threads-and-workflow",
+    "secondaryCategories": [
+      "token-usage-and-limits"
+    ]
+  },
+  "scripts": {
+    "build": "bb plugin build",
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test tests/*.test.ts"
+  },
+  "dependencies": {
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "@get-bb/plugin-sdk": "0.6.157",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "sonner": "^1.7.4",
+    "tsx": "^4.21.0",
+    "typescript": "^5.7.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/VKirill/bb-plugin-context-handoff.git"
+  },
+  "author": "Kirill Vechkasov",
+  "homepage": "https://github.com/VKirill/bb-plugin-context-handoff#readme",
+  "bugs": {
+    "url": "https://github.com/VKirill/bb-plugin-context-handoff/issues"
+  }
+}
