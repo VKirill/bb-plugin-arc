@@ -1,29 +1,187 @@
 # ARC — Auto-Reload & Compact (`bb-plugin-arc`)
 
-Token-lean English per-thread summaries (`.bb/chats/<threadId>/notes/summary_<threadId>.md`), threshold auto-compaction triggering native CLI Jev hooks across all providers, and automatic post-compaction `AGENTS.md` + summary reload for [BB](https://getbb.app).
+**Фоновый авто-компакт контекста по порогу, изолированное английское саммери на каждый тред (`summary_<threadId>.md`), связка с TypeSafe Jev во всех CLI и автоматическая перезагрузка `AGENTS.md` после каждого сжатия в [BB](https://getbb.app).**
 
-## Features
+![Version](https://img.shields.io/badge/version-0.2.0-18181b)
+![BB](https://img.shields.io/badge/BB-%E2%89%A5%200.46-2563eb)
+![Plugin SDK](https://img.shields.io/badge/Plugin%20SDK-%E2%89%A5%200.6.49-0f766e)
+![License](https://img.shields.io/badge/license-Apache--2.0-059669)
 
-- **Parallel-thread safe:** Each BB thread owns `<workspace>/.bb/chats/<threadId>/notes/summary_<threadId>.md` (with snapshots in `notes/summary-history/compact-00N.md`), so 2–4 simultaneous threads in the same repo never collide.
-- **Token-lean English rolling updates across 1..N compactions:**
-  - `## Owner Pinned` (`owner-pinned`) is preserved byte-for-byte in code and never overwritten.
-  - `## Current Task State` (`current-state`) accumulates architectural decisions and constraints while refreshing active status, next steps, and touched files in compact English.
-  - `## Milestone Log` (`compact-history`) appends `### Stage #1`, `### Stage #2`, `### Stage #3`… on every compaction.
-- **Fast OpenRouter generation:** Uses `qwen/qwen4-35b-a3b` routed to `primeintellect/fp8` (`reasoning.enabled: false`), resolving `OPENROUTER_API_KEY` automatically from `bb-plugin-env-catalog` or manual plugin secret storage.
-- **Zero chat UI clutter:** Runs headlessly in threads with configuration neatly tucked in `Settings → ARC`.
-- **Native Jev compaction + Post-compact reload:** Triggers `bb.sdk.threads.compact` once idle context usage reaches your configured `%` threshold, then delivers the refreshed `summary_<threadId>.md` plus mandatory instructions to re-read root `~/AGENTS.md` and workspace `<workspace>/AGENTS.md`.
+> [!NOTE]
+> **ID плагина:** `arc` · **Команда CLI:** `bb arc` · **Интерфейс в чате:** полностью фоновый (0 лишних кнопок в окне переписки; все параметры собраны в `Настройки → ARC`).
 
-## CLI
+---
 
+## Содержание
+
+1. [Как работает ARC (двухуровневая архитектура)](#1-как-работает-arc-двухуровневая-архитектура)
+2. [Жизненный цикл компакта и структура `summary_<threadId>.md`](#2-жизненный-цикл-компакта-и-структура-summary_threadidmd)
+3. [Где менять модель, провайдера и API-ключ OpenRouter в настройках BB](#3-где-менять-модель-провайдера-и-api-ключ-openrouter-в-настройках-bb)
+4. [Что должно быть установлено в BB и в CLI для полноценной работы](#4-что-должно-быть-установлено-в-bb-и-в-cli-для-полноценной-работы)
+5. [Установка, обновление и команды `bb arc`](#5-установка-обновление-и-команды-bb-arc)
+6. [Разработка и проверка](#6-разработка-и-проверка)
+
+---
+
+## 1. Как работает ARC (двухуровневая архитектура)
+
+Обычный `/compact` в CLI-агентах страдает двумя болезнями: встроенный LLM-пересказ теряет точные пути, коммиты и архитектурные ограничения, а после сжатия агент «забывает» глобальный и проектный `AGENTS.md`. При этом в одном репозитории в BB могут параллельно идти 2–4 независимых треда, поэтому хранить общее саммери в корне проекта нельзя.
+
+**ARC** решает это связкой двух уровней:
+
+```mermaid
+flowchart LR
+  Idle["Ход завершён (thread.idle)<br/>Окно ≥ порога (75%)"] --> Qwen["1. ARC обновляет<br/>notes/summary_&lt;threadId&gt;.md<br/>(Qwen4-35B · PrimeIntellect FP8)"]
+  Qwen --> Compact["2. Нативный /compact в CLI<br/>+ мгновенная фильтрация тулов<br/>через TypeSafe Jev (200–480 мс)"]
+  Compact --> Reload["3. Событие thread/compacted →<br/>системная строка ARC · Stage #N + AGENTS.md"]
+  Reload --> Resume["4. Агент перечитывает AGENTS.md,<br/>сверяется с summary_&lt;threadId&gt;.md<br/>и продолжает задачу без потерь"]
+```
+
+1. **Верхний уровень (плагин `ARC` на сервере BB):**
+   - следит за реальным заполнением окна контекста каждого треда (`contextWindowUsage`);
+   - ведёт изолированный по `threadId` файл `<workspace>/.bb/chats/<threadId>/notes/summary_<threadId>.md` на плотном техническом английском (~в 2 раза экономнее по токенам, чем кириллица, даже если переписка в чате идёт на русском);
+   - при достижении порога вызывает штатный `bb.sdk.threads.compact({ threadId })` (вся визуальная история переписки остаётся в окне чата);
+   - сразу после события `thread/compacted` (или `thread/context/cleared`) отправляет агенту аккуратную свёрнутую системную строку **`ARC · Stage #N + AGENTS.md`** через `experimental_vkSystemNotice`.
+2. **Нижний уровень (нативные Jev-плагины и хуки внутри CLI на воркер-хостах):**
+   - в момент `/compact` за `200–480 мс` оценивают историю вызовов тулов через **TypeSafe Jev** и сохраняют дословно важные пути, команды, диффы и ошибки.
+
+---
+
+## 2. Жизненный цикл компакта и структура `summary_<threadId>.md`
+
+### Изоляция параллельных тредов и архив этапов
+Каждый тред пишет и читает только свою папку внутри репозитория:
+- актуальный файл: `<workspace>/.bb/chats/<threadId>/notes/summary_<threadId>.md` (например, `summary_thr_x2xr3t39eb.md`);
+- архив прошлых ревизий перед каждым перезаписыванием: `<workspace>/.bb/chats/<threadId>/notes/summary-history/compact-001.md`, `compact-002.md`, `compact-003.md`…
+
+### Накопление при 2-м, 3-м и следующих компактах (`Stage #1 → #2 → #3…`)
+Файл разделён HTML-маркерами на три детерминированные зоны:
+
+1. **`## Owner Pinned`** (`<!-- owner-pinned:start --> … <!-- owner-pinned:end -->`):
+   - несгораемые заметки и жёсткие ограничения владельца для данного чата. Код плагина сохраняет этот блок побайтно — ни модель-саммарайзер, ни агент не могут его затереть.
+2. **`## Current Task State`** (`<!-- current-state:start --> … <!-- current-state:end -->`):
+   - `### Goal` — исходная цель треда (сохраняется с первого шага);
+   - `### Decisions & Constraints` — **накапливается** от компакта к компакту (действующие решения с 1-го этапа сохраняются, новые дописываются);
+   - `### Active Status & Next Step` — **перезаписывается актуальным состоянием** (завершённые шаги убираются из активной работы в веху этапа, чтобы агент после компакта не делал готовую работу заново);
+   - `### Touched Files` — ключевые затронутые файлы с коротким статусом.
+3. **`## Milestone Log`** (`<!-- compact-history:start --> … <!-- compact-history:end -->`):
+   - пополняемый лог вех `### Stage #1 (...)`, `### Stage #2 (...)`, `### Stage #3 (...)` по 2–4 плотных фактических пункта на каждый отрезок.
+
+### Что происходит при ручном `/compact` и без OpenRouter
+- **Ручной `/compact` в чате (или внутренний авто-компакт CLI, например в Claude Code на 60%):** `ARC` сам ловит событие `thread/compacted`. Если `summary_<threadId>.md` обновлялся больше 45 секунд назад, плагин сначала автоматически догенерирует свежий этап по хвосту диалога, а затем отправляет системную строку перезагрузки.
+- **Как выглядит подача в чате BB:** прямо под разделителем `Context compacted` появляется компактная свёрнутая системная плашка с иконкой тулбокса **`ARC · Stage #N + AGENTS.md`** (не пользовательское сообщение справа). По клику её можно развернуть; после чтения агент может точечно дополнить блок `current-state`, если в Jev-выжимке осталась важная деталь, и продолжает отвечать на языке пользователя.
+- **Фоллбэк без сети или ключа:** если OpenRouter недоступен или ключ не задан, `ARC` формирует детерминированный локальный снимок по таймлайну треда — компакт никогда не блокируется.
+
+---
+
+## 3. Где менять модель, провайдера и API-ключ OpenRouter в настройках BB
+
+Откройте в интерфейсе BB: **`Настройки (Settings) → ARC`**. Экран состоит из трёх панелей (в самом низу — кнопка **«Сохранить настройки»**):
+
+### Панель 1 — «ARC» (пороги авто-компакта и режим подачи)
+- **Авто-компакт на idle по порогу окна** — включает/выключает автоматическое сжатие после завершения хода (по умолчанию: **включено**).
+- **Порог заполнения контекста (%)** — выбор от `60%` до `90%` с шагом `5%` (по умолчанию: **`75%`**).
+- **Кулдаун между авто-компактами (мин)** — защита от повторных срабатываний на одном треде (по умолчанию: **`10 мин`**).
+- **Авто-подгрузка `summary_<threadId>.md` + `AGENTS.md` после компакта** — включает пост-компакт инжект (по умолчанию: **включено**).
+- **Режим подачи после компакта**:
+  - *Сразу системным уведомлением* (`immediate`, по умолчанию) — сразу будит агента системной строкой `ARC · Stage #N + AGENTS.md`, чтобы он перечитал правила и при необходимости дополнил `current-state`;
+  - *Пассивно при следующем вашем сообщении* (`next_turn`) — подмешивает системный блок через `steer` только когда вы сами отправите следующую реплику.
+- **Пропускать фоновые скрытые воркер-треды** — не тратит вызовы саммарайзера на одноразовые служебные под-треды других плагинов.
+
+### Панель 2 — «Генератор саммери (OpenRouter)» (ключ, модель и провайдер)
+Здесь настраивается подключение к OpenRouter:
+
+1. **API-ключ OpenRouter** *(три способа с приоритетом сверху вниз)*:
+   - **Через `bb-plugin-env-catalog` (рекомендуется):** если на хабе установлен плагин `env-catalog`, выберите имя секрета в выпадающем списке **«API-ключ OpenRouter»** (по умолчанию выбрано **`OPENROUTER_API_KEY`**). Плагин читает ключ напрямую по внутреннему RPC из зашифрованного каталога.
+   - **Ручной ввод ключа в настройках плагина:** выберите в выпадающем списке пункт **«Ввести ключ вручную»** (если `env-catalog` не установлен, поле ввода отображается сразу), вставьте ключ `sk-or-v1-...` и нажмите **«Сохранить настройки»**. Ключ сохраняется на сервере в приватном файле `<pluginDataDir>/secrets/openrouter_api_key` с правами `0600` и никогда не возвращается во фронтенд (для смены нажмите кнопку **«Заменить»**).
+   - **Через переменную окружения сервера:** если ни каталог, ни ручной ключ не заданы, плагин проверяет `process.env.OPENROUTER_API_KEY` на хосте BB Hub.
+2. **Модель OpenRouter** — текстовое поле с ID любой модели из каталога OpenRouter.
+   - По умолчанию: **`qwen/qwen4-35b-a3b`** (запросы отправляются с `reasoning.enabled: false` для высокой скорости).
+3. **Провайдер OpenRouter (`provider.order`)** — конкретный инференс-провайдер (или список через запятую), передаваемый в `provider: { order: [...], allow_fallbacks: true }`.
+   - По умолчанию: **`primeintellect/fp8`**. Если оставить поле пустым, OpenRouter выбирает провайдера автоматически.
+4. **Кнопка «Проверить модель»** — выполняет живой тестовый запрос с текущими настройками и сразу выводит фактического провайдера, модель и задержку (например, `OK (PrimeIntellect · qwen/qwen4-35b-a3b · 794 ms)`).
+
+### Панель 3 — «Инструкция формирования `summary_<threadId>.md` (System Prompt)»
+- Полноценный редактор системного промпта, по которому модель формирует `<current_state>` и `<milestone>`.
+- Кнопка **«Сбросить к эталону»** в любой момент возвращает канонический английский промпт `ARC`.
+
+---
+
+## 4. Что должно быть установлено в BB и в CLI для полноценной работы
+
+Для того чтобы **и авто-компакт по порогу, и мгновенная Jev-очистка истории тулов, и пост-компакт перезагрузка правил** работали на 100% во всех агентах, проверьте два списка ниже.
+
+### А. Плагины на сервере BB Hub
+1. **Провайдеры с включённой поддержкой ручного/программного компакта (`supportsManualCompaction: true`):**
+   - `provider-claude-code` / `bb-plugin-claude-pool` — поддерживают из коробки;
+   - `provider-codex` — поддерживает из коробки;
+   - `provider-pi` — поддерживает из коробки;
+   - `bb-plugin-opencode2` (`>= 1.1.0`) — поддерживает из коробки;
+   - **`bb-plugin-antigravity-pool` `>= 0.2.5`** — обязательно версия **`0.2.5+`** (в ней включён `supportsManualCompaction: true` для `agy acp --stdio`);
+   - **`bb-plugin-devin` `>= 0.2.19`** — обязательно версия **`0.2.19+`** (в ней включён `supportsManualCompaction: true` для `devin acp` и авто-проброс глобальных хуков во все слоты `.devin-pool`).
+2. **Рекомендуемые инфраструктурные компоненты BB:**
+   - **`bb-plugin-env-catalog`** — для безопасного подключения `OPENROUTER_API_KEY` из единого сейфа;
+   - **VK-сборка ядра BB (`>= 0.51.0-vk`)** — даёт API `bb.sdk.threads.experimental_vkSystemNotice`, благодаря которому пост-компакт запрос отображается аккуратной системной плашкой, а не сообщением от имени пользователя.
+
+### Б. Плагины и хуки внутри CLI на рабочих хостах (Mac mini / OVH / MacBook)
+
+На каждом воркер-хосте должен лежать ключ TypeSafe Jev в `~/.typesafe_key` (права `0600`) либо переменная `TYPESAFE_API_KEY`:
+
+| CLI / Провайдер | Что установить в CLI | Где лежит конфиг / особенность пула аккаунтов |
+|---|---|---|
+| **Claude Code** (`+ claude-pool`) | Плагин **`fast-jev-compaction`** + скрипт `SessionStart (compact)` `~/.local/bin/claude-post-compact-reminder` (`v1.4.2+`) | `~/.claude/settings.json` (`enabledPlugins` + `env.TYPESAFE_API_KEY`). Слоты `~/.claude-pool/accounts/*` симлинкуют `settings.json`, `plugins` и `hooks` автоматически. |
+| **Google Antigravity (`agy`)** (`+ antigravity-pool`) | Плагин **`fast-jev-compaction`** (порт `fast-jev-ports/agy/pre-invocation.mjs` на хук `PreInvocation`) | `~/.gemini/config/plugins/fast-jev-compaction/hooks.json` и `~/.gemini/config/config.json`. В путях хука обязательно использовать `${BB_AGY_REAL_HOME:-$HOME}`, чтобы изолированные Linux-слоты пула видели скрипт и `~/.typesafe_key`. |
+| **Codex** (`provider-codex`) | Плагин **`fast-jev-compaction`** (`SessionStart` + `PreCompact`) | `~/.codex/plugins/cache/fast-jev-compaction/...` + подписанные SHA-хеши доверия в секции `[hooks.state]` файла `~/.codex/config.toml` (ключ читается из `~/.typesafe_key`). |
+| **Devin** (`devin` + `.devin-pool`) | Порт **`fast-jev-ports/devin/`** (хуки `PreCompact`, `PostCompact`, `UserPromptSubmit`) | `~/.config/devin/config.json` **и** все слоты `~/.devin-pool/accounts/*/config/devin/config.json` (`bb-plugin-devin >= 0.2.19` синхронизирует их при старте автоматически). |
+| **OpenCode v2** (`opencode2`) | Плагин **[`nrdz-labs/fast-jev-opencode`](https://github.com/nrdz-labs/fast-jev-opencode)** (`context` hook, `dryRun: false`) | `~/.config/opencode/plugins/fast-jev/` + ссылка в `~/.config/opencode/opencode.jsonc`; ключ в `~/.config/opencode/.env` (`0600`) или `~/.typesafe_key`. |
+| **Pi** (`provider-pi`) | Расширение **[`joelhooks/pi-fast-jev-compaction`](https://github.com/joelhooks/pi-fast-jev-compaction)** | `~/.pi/agent/settings.json` (`packages: ["git:github.com/joelhooks/pi-fast-jev-compaction"]` и `fastJev.apiKeyCommand: "cat ~/.typesafe_key"`). |
+
+### В. Рекомендуемые сопутствующие CLI-инструменты (опционально)
+- **[`rtk` (Rust Token Killer)](https://github.com/rtk-ai/rtk)** (`>= 1.3.0`) — `PreToolUse`-фильтр, сжимающий шумный `stdout` shell-команд на `60–90%` ещё до попадания в контекст (отодвигает наступление порога `75%` в 2–3 раза).
+- **[`ayghri/i-have-adhd`](https://github.com/ayghri/i-have-adhd)** (`>= 0.5.0`) — глобальный плагин/правила лаконичных ответов (`~/.gemini/config/plugins/i-have-adhd/rules/AGENTS.md`); `ARC` автоматически напоминает агенту удерживать этот режим после каждого компакта.
+
+---
+
+## 5. Установка, обновление и команды `bb arc`
+
+### Установка на BB Hub из GitHub
 ```sh
+bb plugin install "git:https://github.com/VKirill/bb-plugin-arc.git@^0.2.0" --yes
+```
+
+### Обновление до свежего релиза
+```sh
+bb plugin update arc --yes
+```
+
+### Команды CLI (`bb arc`)
+```sh
+# Текущие настройки ARC (порог, кулдаун, модель, провайдер, источник ключа)
 bb arc status [--json]
+
+# Показать путь, номер этапа, % окна и содержимое summary_<threadId>.md
 bb arc show [thread-id] [--json]
+
+# Принудительно обновить summary_<threadId>.md без запуска компакта
 bb arc refresh [thread-id] [--json]
+
+# Обновить summary_<threadId>.md и сразу запустить нативный компакт + Jev
 bb arc compact [thread-id] [--json]
 ```
+*(Внутри запущенного агентского хода `[thread-id]` можно не указывать — команда автоматически подхватит текущий тред из контекста BB.)*
 
-## Install
+---
+
+## 6. Разработка и проверка
 
 ```sh
-bb plugin install git:https://github.com/VKirill/bb-plugin-arc.git@^0.2.0
+npm ci
+npm run typecheck
+npm test
+npm run build
+
+# Чистый кроссплатформенный прогон на изолированных стендах (Linux, macOS, Windows + чистый BB)
+test-bench .
 ```
+
+Лицензия: [Apache-2.0](LICENSE).
