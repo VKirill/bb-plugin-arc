@@ -21,7 +21,7 @@ function createFakeBbHarness() {
   const compactedThreads: string[] = [];
   const vkNotices: Array<{ threadId: string; text: string; label?: string }> = [];
   const threadUsage = new Map<string, { usedTokens: number; modelContextWindow: number }>();
-  const threadCompactEvents = new Map<string, Array<{ sequence: number; type: string }>>();
+  const threadCompactEvents = new Map<string, Array<{ seq: number; type: string }>>();
 
   files.set("/repo/AGENTS.md", "# Project Rules\n");
 
@@ -96,7 +96,7 @@ function createFakeBbHarness() {
         },
         events: {
           async list({ threadId }: { threadId: string }) {
-            return { events: threadCompactEvents.get(threadId) ?? [] };
+            return threadCompactEvents.get(threadId) ?? [];
           },
         },
         async experimental_vkSystemNotice(notice: {
@@ -341,7 +341,7 @@ describe("OpenRouter summarizer & multi-thread HandoffOrchestrator", () => {
     assert.equal(betaView.ownerPinned, "Pinned rule for BETA only");
 
     // Simulate compaction completed event on thr_alpha -> delivers vkSystemNotice with handoff.md + AGENTS.md
-    harness.threadCompactEvents.set("thr_alpha", [{ sequence: 42, type: "thread/compacted" }]);
+    harness.threadCompactEvents.set("thr_alpha", [{ seq: 42, type: "thread/compacted" }]);
     const injected = await orchestrator.checkAndDeliverPostCompactNotice("thr_alpha");
     assert.equal(injected, true);
     assert.equal(harness.vkNotices.length, 1);

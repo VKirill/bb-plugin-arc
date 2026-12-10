@@ -745,13 +745,20 @@ export class HandoffOrchestrator {
         order: "desc",
         limit: "3",
       });
-      const items =
-        (eventsRes as unknown as { events?: Array<{ sequence?: number }> }).events ??
-        (Array.isArray(eventsRes) ? (eventsRes as Array<{ sequence?: number }>) : []);
+      const items = Array.isArray(eventsRes)
+        ? (eventsRes as Array<{ seq?: number; sequence?: number }>)
+        : ((eventsRes as unknown as { events?: Array<{ seq?: number; sequence?: number }> })
+            .events ?? []);
       for (const ev of items) {
-        if (typeof ev.sequence === "number") {
+        const seq =
+          typeof ev.seq === "number"
+            ? ev.seq
+            : typeof ev.sequence === "number"
+              ? ev.sequence
+              : null;
+        if (seq !== null) {
           latestCompactSeq =
-            latestCompactSeq === null ? ev.sequence : Math.max(latestCompactSeq, ev.sequence);
+            latestCompactSeq === null ? seq : Math.max(latestCompactSeq, seq);
         }
       }
     } catch {
