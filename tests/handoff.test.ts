@@ -19,7 +19,9 @@ function createFakeBbHarness() {
   const kv = new Map<string, unknown>();
   const files = new Map<string, string>();
   const compactedThreads: string[] = [];
+  const sentMessages: Array<{ threadId: string; text: string }> = [];
   const vkNotices: Array<{ threadId: string; text: string; label?: string }> = [];
+  let rejectManualCompact = false;
   const threadUsage = new Map<string, { usedTokens: number; modelContextWindow: number }>();
   const threadCompactEvents = new Map<string, Array<{ seq: number; type: string }>>();
 
@@ -91,8 +93,26 @@ function createFakeBbHarness() {
           return { text: `Latest output of ${threadId}` };
         },
         async compact({ threadId }: { threadId: string }) {
+          if (rejectManualCompact) {
+            throw new Error(`Provider "acp-antigravity" does not support manual context compaction`);
+          }
           compactedThreads.push(threadId);
           return { ok: true };
+        },
+        async experimental_headState() {
+          return {
+            providerCommands: [{ name: "compact", source: "command" }],
+          };
+        },
+        async send({
+          threadId,
+          input,
+        }: {
+          threadId: string;
+          input: Array<{ text: string }>;
+        }) {
+          sentMessages.push({ threadId, text: input[0]?.text ?? "" });
+          return { ok: true, delivery: "sent", messageSequence: 1 };
         },
         events: {
           async list({ threadId }: { threadId: string }) {
@@ -138,9 +158,13 @@ function createFakeBbHarness() {
     bb,
     files,
     compactedThreads,
+    sentMessages,
     vkNotices,
     threadUsage,
     threadCompactEvents,
+    setRejectManualCompact(val: boolean) {
+      rejectManualCompact = val;
+    },
   };
 }
 
@@ -355,5 +379,18 @@ describe("OpenRouter summarizer & multi-thread HandoffOrchestrator", () => {
     const duplicate = await orchestrator.checkAndDeliverPostCompactNotice("thr_alpha");
     assert.equal(duplicate, false);
     assert.equal(harness.vkNotices.length, 1);
+
+    // Plain google-antigravity-acp without antigravity-pool (supportsManualCompaction: false, but advertises /compact)
+    harness.setRejectManualCompact(true);
+    const plainAgyRes = await orchestrator.compactWithHandoffNow("thr_plain_agy");
+    assert.equal(plainAgyRes.ok, true);
+    assert.match(plainAgyRes.message, /ACP \/compact fallback triggered/);
+    assert.deepEqual(harness.sentMessages, [{ threadId: "thr_plain_agy", text: "/compact" }]);
+
+    // Once that /compact turn finishes on idle, ARC delivers post-compact notice automatically
+    const postFallbackInjected = await orchestrator.checkAndDeliverPostCompactNotice("thr_plain_agy");
+    assert.equal(postFallbackInjected, true);
+    assert.equal(harness.vkNotices.length, 2);
+    assert.equal(harness.vkNotices[1]!.threadId, "thr_plain_agy");
   });
 });

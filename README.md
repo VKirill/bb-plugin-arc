@@ -2,7 +2,7 @@
 
 **Фоновый авто-компакт контекста по порогу, изолированное английское саммери на каждый тред (`summary_<threadId>.md`), связка с TypeSafe Jev во всех CLI и автоматическая перезагрузка `AGENTS.md` после каждого сжатия в [BB](https://getbb.app).**
 
-![Version](https://img.shields.io/badge/version-0.2.0-18181b)
+![Version](https://img.shields.io/badge/version-0.2.1-18181b)
 ![BB](https://img.shields.io/badge/BB-%E2%89%A5%200.46-2563eb)
 ![Plugin SDK](https://img.shields.io/badge/Plugin%20SDK-%E2%89%A5%200.6.49-0f766e)
 ![License](https://img.shields.io/badge/license-Apache--2.0-059669)
@@ -111,30 +111,31 @@ flowchart LR
 
 Для того чтобы **и авто-компакт по порогу, и мгновенная Jev-очистка истории тулов, и пост-компакт перезагрузка правил** работали на 100% во всех агентах, проверьте два списка ниже.
 
-### А. Плагины на сервере BB Hub
-1. **Провайдеры с включённой поддержкой ручного/программного компакта (`supportsManualCompaction: true`):**
-   - `provider-claude-code` / `bb-plugin-claude-pool` — поддерживают из коробки;
-   - `provider-codex` — поддерживает из коробки;
-   - `provider-pi` — поддерживает из коробки;
-   - `bb-plugin-opencode2` (`>= 1.1.0`) — поддерживает из коробки;
-   - **`bb-plugin-antigravity-pool` `>= 0.2.5`** — обязательно версия **`0.2.5+`** (в ней включён `supportsManualCompaction: true` для `agy acp --stdio`);
-   - **`bb-plugin-devin` `>= 0.2.19`** — обязательно версия **`0.2.19+`** (в ней включён `supportsManualCompaction: true` для `devin acp` и авто-проброс глобальных хуков во все слоты `.devin-pool`).
-2. **Рекомендуемые инфраструктурные компоненты BB:**
-   - **`bb-plugin-env-catalog`** — для безопасного подключения `OPENROUTER_API_KEY` из единого сейфа;
-   - **VK-сборка ядра BB (`>= 0.51.0-vk`)** — даёт API `bb.sdk.threads.experimental_vkSystemNotice`, благодаря которому пост-компакт запрос отображается аккуратной системной плашкой, а не сообщением от имени пользователя.
+### А. Провайдеры и плагины в самом BB
 
-### Б. Плагины и хуки внутри CLI на рабочих хостах (Mac mini / OVH / MacBook)
+Никакие кастомные пулы аккаунтов для работы `ARC` **не обязательны** — плагин работает со стандартным BB и обычными одиночными CLI-провайдерами из коробки:
 
-На каждом воркер-хосте должен лежать ключ TypeSafe Jev в `~/.typesafe_key` (права `0600`) либо переменная `TYPESAFE_API_KEY`:
+1. **Стандартные одиночные провайдеры BB:**
+   - **Обычный Google Antigravity (`agy`)** — через стандартный плагин каталога `google-antigravity-acp` (`acp-antigravity`) или встроенный `provider-acp` (`agy acp --stdio`). *Примечание:* даже если в стороннем ACP-плагине выставлен `supportsManualCompaction: false`, `ARC` (`v0.2.1+`) автоматически видит команду `compact` в списке команд самого `agy` (`providerCommands`) и прозрачно отправляет агентский `/compact` с последующей перезагрузкой `AGENTS.md` и саммери.
+   - **Claude Code** (`provider-claude-code`), **Codex** (`provider-codex`), **Pi** (`provider-pi`), **OpenCode v2** (`bb-plugin-opencode2 >= 1.1.0`), **Devin** (`bb-plugin-devin`).
+2. **Мульти-аккаунтные пулы *(опционально — только если вы их используете)*:**
+   - `bb-plugin-claude-pool`, `bb-plugin-antigravity-pool` (`>= 0.2.5`), `bb-plugin-devin` с `.devin-pool` (`>= 0.2.19`).
+3. **Опциональные расширения BB:**
+   - **`bb-plugin-env-catalog`** — если хотите брать `OPENROUTER_API_KEY` из общего сейфа вместо ручного ввода в настройках `ARC`;
+   - **Стоковый BB vs VK-сборка BB:** на обычном апстрим-BB `ARC` доставляет пост-компакт блок через стандартный `threads.send` со скрытой видимостью `visibility: "agent-only"`, а на VK-сборке (`>= 0.51.0-vk`) — через сворачиваемую системную строку `experimental_vkSystemNotice`.
 
-| CLI / Провайдер | Что установить в CLI | Где лежит конфиг / особенность пула аккаунтов |
+### Б. Плагины и хуки внутри CLI на рабочей машине
+
+На машине, где запускаются агенты, положите ключ TypeSafe Jev в `~/.typesafe_key` (права `0600`) или задайте `TYPESAFE_API_KEY` и подключите Jev-плагин только для тех CLI, которыми вы реально пользуетесь:
+
+| CLI | Что установить в CLI | Конфиг обычного CLI *(и нюанс, если используется пул)* |
 |---|---|---|
-| **Claude Code** (`+ claude-pool`) | Плагин **`fast-jev-compaction`** + скрипт `SessionStart (compact)` `~/.local/bin/claude-post-compact-reminder` (`v1.4.2+`) | `~/.claude/settings.json` (`enabledPlugins` + `env.TYPESAFE_API_KEY`). Слоты `~/.claude-pool/accounts/*` симлинкуют `settings.json`, `plugins` и `hooks` автоматически. |
-| **Google Antigravity (`agy`)** (`+ antigravity-pool`) | Плагин **`fast-jev-compaction`** (порт `fast-jev-ports/agy/pre-invocation.mjs` на хук `PreInvocation`) | `~/.gemini/config/plugins/fast-jev-compaction/hooks.json` и `~/.gemini/config/config.json`. В путях хука обязательно использовать `${BB_AGY_REAL_HOME:-$HOME}`, чтобы изолированные Linux-слоты пула видели скрипт и `~/.typesafe_key`. |
-| **Codex** (`provider-codex`) | Плагин **`fast-jev-compaction`** (`SessionStart` + `PreCompact`) | `~/.codex/plugins/cache/fast-jev-compaction/...` + подписанные SHA-хеши доверия в секции `[hooks.state]` файла `~/.codex/config.toml` (ключ читается из `~/.typesafe_key`). |
-| **Devin** (`devin` + `.devin-pool`) | Порт **`fast-jev-ports/devin/`** (хуки `PreCompact`, `PostCompact`, `UserPromptSubmit`) | `~/.config/devin/config.json` **и** все слоты `~/.devin-pool/accounts/*/config/devin/config.json` (`bb-plugin-devin >= 0.2.19` синхронизирует их при старте автоматически). |
-| **OpenCode v2** (`opencode2`) | Плагин **[`nrdz-labs/fast-jev-opencode`](https://github.com/nrdz-labs/fast-jev-opencode)** (`context` hook, `dryRun: false`) | `~/.config/opencode/plugins/fast-jev/` + ссылка в `~/.config/opencode/opencode.jsonc`; ключ в `~/.config/opencode/.env` (`0600`) или `~/.typesafe_key`. |
-| **Pi** (`provider-pi`) | Расширение **[`joelhooks/pi-fast-jev-compaction`](https://github.com/joelhooks/pi-fast-jev-compaction)** | `~/.pi/agent/settings.json` (`packages: ["git:github.com/joelhooks/pi-fast-jev-compaction"]` и `fastJev.apiKeyCommand: "cat ~/.typesafe_key"`). |
+| **Claude Code** | Плагин **`fast-jev-compaction`** (+ опционально хук `SessionStart (compact)` `claude-post-compact-reminder`) | `~/.claude/settings.json` (`enabledPlugins` + `env.TYPESAFE_API_KEY`). *(Если стоит `claude-pool` — слоты подхватывают симлинки автоматически.)* |
+| **Google Antigravity (`agy`)** | Плагин **`fast-jev-compaction`** (хук `PreInvocation` → `pre-invocation.mjs`) | `~/.gemini/config/plugins/fast-jev-compaction/hooks.json` и `~/.gemini/config/config.json` (обычный путь `$HOME/...`). *(Если дополнительно используется `antigravity-pool` на Linux — укажите `${BB_AGY_REAL_HOME:-$HOME}`, для обычного `agy` он работает идентично `$HOME`.)* |
+| **Codex** | Плагин **`fast-jev-compaction`** (`SessionStart` + `PreCompact`) | `~/.codex/plugins/cache/fast-jev-compaction/...` + доверенные SHA-хеши в `[hooks.state]` файла `~/.codex/config.toml`. |
+| **Devin** | Хуки **`fast-jev-ports/devin/`** (`PreCompact`, `PostCompact`, `UserPromptSubmit`) | `~/.config/devin/config.json`. *(Если используется `.devin-pool` — `bb-plugin-devin >= 0.2.19` копирует хуки в слоты пула сам.)* |
+| **OpenCode v2** | Плагин **[`nrdz-labs/fast-jev-opencode`](https://github.com/nrdz-labs/fast-jev-opencode)** (`dryRun: false`) | `~/.config/opencode/plugins/fast-jev/` + `~/.config/opencode/opencode.jsonc`; ключ в `~/.config/opencode/.env` (`0600`) или `~/.typesafe_key`. |
+| **Pi** | Расширение **[`joelhooks/pi-fast-jev-compaction`](https://github.com/joelhooks/pi-fast-jev-compaction)** | `~/.pi/agent/settings.json` (`packages: ["git:github.com/joelhooks/pi-fast-jev-compaction"]`, `fastJev.apiKeyCommand: "cat ~/.typesafe_key"`). |
 
 ### В. Рекомендуемые сопутствующие CLI-инструменты (опционально)
 - **[`rtk` (Rust Token Killer)](https://github.com/rtk-ai/rtk)** (`>= 1.3.0`) — `PreToolUse`-фильтр, сжимающий шумный `stdout` shell-команд на `60–90%` ещё до попадания в контекст (отодвигает наступление порога `75%` в 2–3 раза).

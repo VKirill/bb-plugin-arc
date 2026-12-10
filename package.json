@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-arc",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "ARC (Auto-Reload & Compact) — token-lean English per-thread summaries (notes/summary_<threadId>.md via OpenRouter Qwen4-35B on PrimeIntellect FP8), threshold Jev auto-compaction, and post-compaction AGENTS.md reload.",
   "keywords": [
     "bb",

@@ -33,6 +33,7 @@ const UNSUPPORTED_COMPACT_KV_PREFIX = "unsupported-compact:v2:";
 const HANDLED_COMPACT_SEQ_KV_PREFIX = "handled-compact-seq:";
 const LAST_SUMMARY_META_KV_PREFIX = "summary-meta:";
 const PENDING_NEXT_TURN_NOTICE_KV_PREFIX = "pending-notice:";
+const PENDING_SLASH_COMPACT_KV_PREFIX = "pending-slash-compact:";
 
 interface StoredPluginSettings {
   autoCompactEnabled: boolean;
@@ -652,6 +653,38 @@ export class HandoffOrchestrator {
     };
   }
 
+  private async canFallbackToAgentSlashCompact(threadId: string): Promise<boolean> {
+    try {
+      const headFn = (
+        this.bb.sdk.threads as unknown as {
+          experimental_headState?: (args: { threadId: string }) => Promise<{
+            providerCommands?: Array<{ name?: string }> | null;
+          }>;
+        }
+      ).experimental_headState;
+      if (typeof headFn === "function") {
+        const head = await headFn({ threadId });
+        if (
+          Array.isArray(head?.providerCommands) &&
+          head.providerCommands.some((cmd) => cmd?.name === "compact")
+        ) {
+          return true;
+        }
+      }
+    } catch {
+      // Fall back to providerId inspection
+    }
+    try {
+      const thread = (await this.bb.sdk.threads.get({ threadId })) as unknown as {
+        providerId?: string;
+      };
+      const pid = String(thread?.providerId ?? "");
+      return /antigravity|agy|devin/i.test(pid);
+    } catch {
+      return false;
+    }
+  }
+
   async compactWithHandoffNow(threadId: string, trigger = "manual"): Promise<ActionResult> {
     if (this.inFlightCompactions.has(threadId)) {
       return { ok: false, message: "Compaction is already running for this thread." };
@@ -660,32 +693,72 @@ export class HandoffOrchestrator {
     this.inFlightCompactions.add(threadId);
     try {
       const summaryRes = await this.refreshHandoffSummary(threadId);
+      let usedSlashFallback = false;
       try {
         await this.bb.sdk.threads.compact({ threadId });
       } catch (error) {
         if (isUnsupportedCompactionError(error)) {
-          await this.bb.storage.kv.set(
-            `${UNSUPPORTED_COMPACT_KV_PREFIX}${threadId}`,
-            Date.now(),
-          );
+          const sendFn = (
+            this.bb.sdk.threads as unknown as {
+              send?: (args: {
+                threadId: string;
+                input: Array<{
+                  type: "text";
+                  text: string;
+                  visibility?: "agent-only";
+                  mentions: never[];
+                }>;
+              }) => Promise<unknown>;
+            }
+          ).send;
+
+          if (
+            typeof sendFn === "function" &&
+            (await this.canFallbackToAgentSlashCompact(threadId))
+          ) {
+            await this.bb.storage.kv.set(
+              `${PENDING_SLASH_COMPACT_KV_PREFIX}${threadId}`,
+              Date.now(),
+            );
+            await sendFn({
+              threadId,
+              input: [
+                {
+                  type: "text",
+                  text: "/compact",
+                  visibility: "agent-only",
+                  mentions: [],
+                },
+              ],
+            });
+            usedSlashFallback = true;
+          } else {
+            await this.bb.storage.kv.set(
+              `${UNSUPPORTED_COMPACT_KV_PREFIX}${threadId}`,
+              Date.now(),
+            );
+            return {
+              ok: false,
+              message: `Summary updated, but provider does not support manual compaction.`,
+              handoff: summaryRes.handoff,
+            };
+          }
+        } else {
           return {
             ok: false,
-            message: `Summary updated, but provider does not support manual compaction.`,
+            message: `Summary updated, compaction failed: ${error instanceof Error ? error.message : String(error)}`,
             handoff: summaryRes.handoff,
           };
         }
-        return {
-          ok: false,
-          message: `Summary updated, compaction failed: ${error instanceof Error ? error.message : String(error)}`,
-          handoff: summaryRes.handoff,
-        };
       }
 
       await this.bb.storage.kv.set(`${LAST_COMPACT_KV_PREFIX}${threadId}`, Date.now());
-      this.bb.log.info(`arc: compacted ${threadId} (${trigger}).`);
+      this.bb.log.info(
+        `arc: compacted ${threadId} (${trigger}${usedSlashFallback ? ", slash-fallback" : ""}).`,
+      );
       return {
         ok: true,
-        message: `${summaryRes.message} -> Jev compaction triggered.`,
+        message: `${summaryRes.message} -> ${usedSlashFallback ? "ACP /compact fallback" : "Jev compaction"} triggered.`,
         handoff: await this.getThreadHandoffView(threadId),
       };
     } finally {
@@ -762,23 +835,38 @@ export class HandoffOrchestrator {
         }
       }
     } catch {
-      return false;
+      // Ignore event list error and still check pending slash-compact fallback below
     }
 
-    if (latestCompactSeq === null) return false;
-
-    const alreadyHandled = await this.bb.storage.kv.get<number>(
-      `${HANDLED_COMPACT_SEQ_KV_PREFIX}${threadId}`,
-    );
-    if (typeof alreadyHandled === "number" && alreadyHandled >= latestCompactSeq) {
-      return false;
+    let triggeredBySlashFallback = false;
+    if (latestCompactSeq === null) {
+      const pendingSlashAt = await this.bb.storage.kv.get<number>(
+        `${PENDING_SLASH_COMPACT_KV_PREFIX}${threadId}`,
+      );
+      if (typeof pendingSlashAt === "number" && Date.now() - pendingSlashAt < 5 * 60_000) {
+        await this.bb.storage.kv.delete(`${PENDING_SLASH_COMPACT_KV_PREFIX}${threadId}`);
+        triggeredBySlashFallback = true;
+      } else {
+        return false;
+      }
     }
 
-    // Mark handled immediately to prevent duplicate firing on concurrent events
-    await this.bb.storage.kv.set(
-      `${HANDLED_COMPACT_SEQ_KV_PREFIX}${threadId}`,
-      latestCompactSeq,
-    );
+    if (!triggeredBySlashFallback && latestCompactSeq !== null) {
+      const alreadyHandled = await this.bb.storage.kv.get<number>(
+        `${HANDLED_COMPACT_SEQ_KV_PREFIX}${threadId}`,
+      );
+      if (typeof alreadyHandled === "number" && alreadyHandled >= latestCompactSeq) {
+        return false;
+      }
+
+      // Mark handled immediately to prevent duplicate firing on concurrent events
+      await this.bb.storage.kv.set(
+        `${HANDLED_COMPACT_SEQ_KV_PREFIX}${threadId}`,
+        latestCompactSeq,
+      );
+    } else {
+      await this.bb.storage.kv.delete(`${PENDING_SLASH_COMPACT_KV_PREFIX}${threadId}`);
+    }
 
     const loc = await this.repo.resolveLocation(threadId);
     if (!loc) return false;
@@ -818,24 +906,56 @@ export class HandoffOrchestrator {
       }
     ).experimental_vkSystemNotice;
 
-    if (
-      this.cachedSettings.injectMode === "immediate" &&
-      typeof vkNoticeFn === "function"
-    ) {
-      try {
-        await vkNoticeFn({
-          threadId,
-          text: noticeText,
-          label: `ARC · Stage #${file.parsed.revision} + AGENTS.md`,
-          mode: "queue",
-        });
-        // Prevent immediate auto-compact re-trigger right after post-compact reload turn
-        await this.bb.storage.kv.set(`${LAST_COMPACT_KV_PREFIX}${threadId}`, Date.now());
-        return true;
-      } catch (error) {
-        this.bb.log.warn(
-          `arc: vkSystemNotice failed for ${threadId}: ${error instanceof Error ? error.message : String(error)}`,
-        );
+    const sendFn = (
+      this.bb.sdk.threads as unknown as {
+        send?: (args: {
+          threadId: string;
+          input: Array<{
+            type: "text";
+            text: string;
+            visibility?: "agent-only";
+            mentions: never[];
+          }>;
+        }) => Promise<unknown>;
+      }
+    ).send;
+
+    if (this.cachedSettings.injectMode === "immediate") {
+      if (typeof vkNoticeFn === "function") {
+        try {
+          await vkNoticeFn({
+            threadId,
+            text: noticeText,
+            label: `ARC · Stage #${file.parsed.revision} + AGENTS.md`,
+            mode: "queue",
+          });
+          await this.bb.storage.kv.set(`${LAST_COMPACT_KV_PREFIX}${threadId}`, Date.now());
+          return true;
+        } catch (error) {
+          this.bb.log.warn(
+            `arc: vkSystemNotice failed for ${threadId}: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+      } else if (typeof sendFn === "function") {
+        try {
+          await sendFn({
+            threadId,
+            input: [
+              {
+                type: "text",
+                text: noticeText,
+                visibility: "agent-only",
+                mentions: [],
+              },
+            ],
+          });
+          await this.bb.storage.kv.set(`${LAST_COMPACT_KV_PREFIX}${threadId}`, Date.now());
+          return true;
+        } catch (error) {
+          this.bb.log.warn(
+            `arc: fallback send failed for ${threadId}: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
       }
     }
 
