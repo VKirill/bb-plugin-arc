@@ -6,15 +6,15 @@ const COPY = {
   ru: {
     sectionTitle: "Context Handoff и Авто-компакт",
     sectionDescription:
-      "По-тредовое саммери (.bb/chats/<threadId>/notes/handoff.md через Qwen4-35B на PrimeIntellect FP8), авто-компакт по порогу с Jev и перезагрузка AGENTS.md после сжатия.",
+      "По-тредовое саммери (.bb/chats/<threadId>/notes/summary_<threadId>.md на английском через Qwen4-35B на PrimeIntellect FP8), авто-компакт по порогу с Jev и перезагрузка AGENTS.md после сжатия.",
     infoSectionTitle: "Саммери чата (Context Handoff)",
     badgeTitle: "Саммери и компакт контекста",
     autoCompactLabel: "Авто-компакт на idle по порогу окна",
     autoCompactHint:
-      "Когда ход завершён и заполнение окна достигло порога, плагин обновляет handoff.md треда и вызывает штатный Jev-компакт CLI.",
+      "Когда ход завершён и заполнение окна достигло порога, плагин обновляет summary_<threadId>.md и вызывает штатный Jev-компакт CLI.",
     thresholdLabel: "Порог заполнения контекста (%)",
     cooldownLabel: "Кулдаун между авто-компактами (мин)",
-    postInjectLabel: "Авто-подгрузка handoff.md + AGENTS.md после компакта",
+    postInjectLabel: "Авто-подгрузка summary_<threadId>.md + AGENTS.md после компакта",
     injectModeLabel: "Режим подачи после компакта",
     injectImmediate: "Сразу системным уведомлением (агент перечитывает AGENTS.md и дополняет)",
     injectNextTurn: "Пассивно при следующем вашем сообщении",
@@ -32,7 +32,7 @@ const COPY = {
     providerIdLabel: "Провайдер OpenRouter (provider.order)",
     testConnection: "Проверить модель",
     testingConnection: "Проверка…",
-    promptSectionTitle: "Инструкция формирования handoff.md (System Prompt)",
+    promptSectionTitle: "Инструкция формирования summary_<threadId>.md (System Prompt)",
     promptHint:
       "Используется моделью Qwen4-35B при каждом обновлении саммери перед компактом (#1 → #2 → #3). Блок «Закреплено владельцем» защищён в коде и никогда не перезаписывается.",
     resetPrompt: "Сбросить к эталону",

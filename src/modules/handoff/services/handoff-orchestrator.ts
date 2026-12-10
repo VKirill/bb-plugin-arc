@@ -19,6 +19,7 @@ import {
   DEFAULT_HANDOFF_SYSTEM_PROMPT,
   DEFAULT_OPENROUTER_MODEL,
   DEFAULT_OPENROUTER_PROVIDER,
+  LEGACY_RU_SYSTEM_PROMPT_PREFIX,
 } from "../models/handoff-prompt.js";
 import { WorkspaceHandoffRepository } from "../repositories/workspace-handoff-repo.js";
 import {
@@ -28,7 +29,7 @@ import {
 
 const SETTINGS_KV_KEY = "settings:v1";
 const LAST_COMPACT_KV_PREFIX = "last-compact:";
-const UNSUPPORTED_COMPACT_KV_PREFIX = "unsupported-compact:";
+const UNSUPPORTED_COMPACT_KV_PREFIX = "unsupported-compact:v2:";
 const HANDLED_COMPACT_SEQ_KV_PREFIX = "handled-compact-seq:";
 const LAST_SUMMARY_META_KV_PREFIX = "summary-meta:";
 const PENDING_NEXT_TURN_NOTICE_KV_PREFIX = "pending-notice:";
@@ -147,6 +148,10 @@ export class HandoffOrchestrator {
   async init(): Promise<void> {
     const raw = await this.bb.storage.kv.get<unknown>(SETTINGS_KV_KEY);
     this.cachedSettings = parseFieldByField(raw);
+    if (this.cachedSettings.systemPrompt.trimStart().startsWith(LEGACY_RU_SYSTEM_PROMPT_PREFIX)) {
+      this.cachedSettings.systemPrompt = DEFAULT_HANDOFF_SYSTEM_PROMPT;
+      await this.bb.storage.kv.set(SETTINGS_KV_KEY, this.cachedSettings);
+    }
     await this.refreshCatalogKeyCache();
   }
 
@@ -530,7 +535,7 @@ export class HandoffOrchestrator {
     await this.repo.writeHandoff(loc, toWrite);
     return {
       ok: true,
-      message: "handoff.md saved.",
+      message: `summary_${threadId}.md saved.`,
       handoff: await this.getThreadHandoffView(threadId),
     };
   }
@@ -642,7 +647,7 @@ export class HandoffOrchestrator {
 
     return {
       ok: true,
-      message: `Updated handoff.md (stage #${merged.document.revision}, ${summarySource}${latencyMs ? `, ${latencyMs}ms` : ""})`,
+      message: `Updated summary_${threadId}.md (stage #${merged.document.revision}, ${summarySource}${latencyMs ? `, ${latencyMs}ms` : ""})`,
       handoff: await this.getThreadHandoffView(threadId),
     };
   }
@@ -814,7 +819,7 @@ export class HandoffOrchestrator {
         await vkNoticeFn({
           threadId,
           text: noticeText,
-          label: `Context Handoff · Этап #${file.parsed.revision} + AGENTS.md`,
+          label: `Thread Summary · Stage #${file.parsed.revision} + AGENTS.md`,
           mode: "queue",
         });
         // Prevent immediate auto-compact re-trigger right after post-compact reload turn
@@ -858,7 +863,7 @@ export class HandoffOrchestrator {
         await vkNoticeFn({
           threadId,
           text: pending.text,
-          label: `Context Handoff · Этап #${pending.revision} + AGENTS.md`,
+          label: `Thread Summary · Stage #${pending.revision} + AGENTS.md`,
           mode: "steer",
         });
       } catch {

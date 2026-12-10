@@ -5,6 +5,16 @@ export const CURRENT_STATE_END = "<!-- current-state:end -->";
 export const COMPACT_HISTORY_START = "<!-- compact-history:start -->";
 export const COMPACT_HISTORY_END = "<!-- compact-history:end -->";
 
+const EMPTY_OWNER_PLACEHOLDERS = new Set([
+  "_(empty — pin permanent constraints for this thread here)_",
+  "_(пусто — добавьте сюда несгораемые заметки или ограничения для этого треда)_",
+]);
+
+const EMPTY_HISTORY_PLACEHOLDERS = new Set([
+  "_(stages recorded on first compaction)_",
+  "_(этапы появятся при первом обновлении саммери)_",
+]);
+
 export interface ParsedHandoffDocument {
   threadId: string;
   revision: number;
@@ -67,14 +77,10 @@ export function parseHandoffDocument(
 
   let resolvedCurrentState = currentState ?? "";
   if (currentState === null) {
-    // Graceful import if a user or agent created a free-form handoff.md without markers.
     resolvedCurrentState = markdown.trim();
   }
 
-  const cleanOwner =
-    ownerPinned === "_(пусто — добавьте сюда несгораемые заметки или ограничения для этого треда)_"
-      ? ""
-      : ownerPinned;
+  const cleanOwner = EMPTY_OWNER_PLACEHOLDERS.has(ownerPinned) ? "" : ownerPinned;
 
   return {
     threadId: threadMatch?.[1]?.replace(/`/g, "") || fallbackThreadId,
@@ -98,32 +104,30 @@ export interface SerializeHandoffArgs {
 
 export function serializeHandoffDocument(args: SerializeHandoffArgs): string {
   const ownerContent =
-    args.ownerPinned.trim() ||
-    "_(пусто — добавьте сюда несгораемые заметки или ограничения для этого треда)_";
-  const stateContent =
-    args.currentState.trim() || "### Цель треда\n- _(ещё не зафиксирована)_";
+    args.ownerPinned.trim() || "_(empty — pin permanent constraints for this thread here)_";
+  const stateContent = args.currentState.trim() || "### Goal\n- _(pending)_";
   const historyContent =
-    args.historyEntries.trim() || "_(этапы появятся при первом обновлении саммери)_";
+    args.historyEntries.trim() || "_(stages recorded on first compaction)_";
   const titleSuffix = args.threadTitle?.trim() ? ` — ${args.threadTitle.trim()}` : "";
 
   return [
-    `# Context Handoff · \`${args.threadId}\`${titleSuffix}`,
+    `# Thread Summary · \`${args.threadId}\`${titleSuffix}`,
     ``,
     `- thread_id: ${args.threadId}`,
     `- revision: ${args.revision}`,
     `- updated_at: ${args.updatedAt}`,
     ``,
-    `## Закреплено владельцем`,
+    `## Owner Pinned`,
     OWNER_PINNED_START,
     ownerContent,
     OWNER_PINNED_END,
     ``,
-    `## Текущее состояние задачи`,
+    `## Current Task State`,
     CURRENT_STATE_START,
     stateContent,
     CURRENT_STATE_END,
     ``,
-    `## Хронология этапов`,
+    `## Milestone Log`,
     COMPACT_HISTORY_START,
     historyContent,
     COMPACT_HISTORY_END,
@@ -150,21 +154,20 @@ export interface MergedHandoffResult {
  * Deterministically merges a new compaction update into an existing `handoff.md`:
  * - `ownerPinned` is preserved byte-for-byte from `previousMarkdown`.
  * - `currentState` is updated to `newCurrentState`.
- * - `historyEntries` keeps all prior `### Этап #1..#(N-1)` entries and appends `### Этап #N`.
+ * - `historyEntries` keeps all prior stages `#1..#(N-1)` and appends `### Stage #N`.
  */
 export function mergeRollingHandoff(args: MergeRollingHandoffArgs): MergedHandoffResult {
   const nowIso = args.nowIso ?? new Date().toISOString();
   const prev = parseHandoffDocument(args.previousMarkdown ?? "", args.threadId);
   const nextRevision = prev.revision + 1;
 
-  const cleanPriorHistory =
-    prev.historyEntries === "_(этапы появятся при первом обновлении саммери)_"
-      ? ""
-      : prev.historyEntries.trim();
+  const cleanPriorHistory = EMPTY_HISTORY_PLACEHOLDERS.has(prev.historyEntries.trim())
+    ? ""
+    : prev.historyEntries.trim();
 
   const stamp = nowIso.replace("T", " ").replace(/\.\d+Z$/, " UTC");
-  const cleanBullets = args.newMilestoneBullets.trim() || "- Выполнен очередной этап работы перед компактом.";
-  const stageBlock = `### Этап #${nextRevision} (${stamp})\n${cleanBullets}`;
+  const cleanBullets = args.newMilestoneBullets.trim() || "- Completed pre-compaction segment.";
+  const stageBlock = `### Stage #${nextRevision} (${stamp})\n${cleanBullets}`;
 
   const combinedHistory = cleanPriorHistory
     ? `${cleanPriorHistory}\n\n${stageBlock}`
@@ -234,15 +237,18 @@ export function parseSummarizerModelOutput(rawContent: string): {
   if (stateMatch?.[1]?.trim()) {
     return {
       currentState: stateMatch[1].trim(),
-      milestone: milestoneMatch?.[1]?.trim() || "- Обновлено состояние задачи перед компактом.",
+      milestone: milestoneMatch?.[1]?.trim() || "- Updated task state prior to compaction.",
     };
   }
 
-  // Fallback if the model returned clean Markdown headings without XML wrappers
-  if (stripped.includes("### Цель треда") || stripped.includes("### Активный статус")) {
+  if (
+    stripped.includes("### Goal") ||
+    stripped.includes("### Active Status") ||
+    stripped.includes("### Цель треда")
+  ) {
     return {
       currentState: stripped.replace(/^```(?:markdown|md)?\s*|\s*```$/gi, "").trim(),
-      milestone: "- Обновлено состояние задачи перед компактом.",
+      milestone: "- Updated task state prior to compaction.",
     };
   }
 
@@ -250,7 +256,7 @@ export function parseSummarizerModelOutput(rawContent: string): {
 }
 
 /**
- * Deterministic fallback builder used when OpenRouter is unconfigured or offline,
+ * Deterministic English fallback builder used when OpenRouter is unconfigured or offline,
  * ensuring compaction never fails or loses thread context.
  */
 export function buildDeterministicFallbackUpdate(args: {
@@ -263,34 +269,34 @@ export function buildDeterministicFallbackUpdate(args: {
   const goal =
     args.firstUserPrompt?.trim().slice(0, 500) ||
     args.threadTitle?.trim() ||
-    "Продолжение текущей задачи треда";
+    "Continue current thread task";
   const latestUser =
     args.recentUserPrompts[args.recentUserPrompts.length - 1]?.trim().slice(0, 600) ||
-    "(нет новых сообщений пользователя)";
+    "(no recent user prompt)";
   const latestAssistant =
     args.lastAssistantReply?.trim().slice(0, 900) ||
-    "(ответ ассистента отсутствует)";
+    "(no recent assistant output)";
 
   const priorDecisionsMatch =
-    /### Принятые решения и ограничения\s*([\s\S]*?)(?=\n### |\s*$)/i.exec(
+    /### (?:Decisions & Constraints|Принятые решения и ограничения)\s*([\s\S]*?)(?=\n### |\s*$)/i.exec(
       args.previousCurrentState,
     );
   const preservedDecisions =
     priorDecisionsMatch?.[1]?.trim() ||
-    "- Сохранять стандарты и правила корневого и проектного `AGENTS.md`.";
+    "- Follow root and workspace `AGENTS.md` standards.";
 
   const currentState = [
-    `### Цель треда`,
+    `### Goal`,
     `- ${goal.replace(/\n+/g, " ")}`,
     ``,
-    `### Принятые решения и ограничения`,
+    `### Decisions & Constraints`,
     preservedDecisions,
     ``,
-    `### Активный статус и следующий шаг`,
-    `- **Последний запрос владельца:** ${latestUser.replace(/\n+/g, " ")}`,
-    `- **Последний зафиксированный статус агента:** ${latestAssistant.replace(/\n+/g, " ")}`,
+    `### Active Status & Next Step`,
+    `- **Latest owner prompt:** ${latestUser.replace(/\n+/g, " ")}`,
+    `- **Latest agent status:** ${latestAssistant.replace(/\n+/g, " ")}`,
   ].join("\n");
 
-  const milestone = `- Детерминированный снимок перед компактом: запрос «${latestUser.replace(/\n+/g, " ").slice(0, 140)}».`;
+  const milestone = `- Deterministic pre-compaction snapshot: "${latestUser.replace(/\n+/g, " ").slice(0, 140)}".`;
   return { currentState, milestone };
 }

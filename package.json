@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-context-handoff",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Thread-isolated pre-compaction rolling summary (.bb/chats/<threadId>/notes/handoff.md via OpenRouter Qwen4-35B on PrimeIntellect FP8), threshold auto-compaction, and post-compaction AGENTS.md + handoff reload.",
   "keywords": [
     "bb",

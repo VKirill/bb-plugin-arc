@@ -13,6 +13,7 @@ export interface ThreadWorkspaceLocation {
   hostId: string;
   workspacePath: string;
   handoffPath: string;
+  legacyHandoffPath: string;
   historyDirPath: string;
   workspaceAgentsPath: string | null;
   globalAgentsPath: string;
@@ -85,8 +86,9 @@ export class WorkspaceHandoffRepository {
     if (!hostId || !workspacePath) return null;
 
     const chatDir = joinRemote(workspacePath, ".bb/chats", threadId);
-    const handoffPath = joinRemote(chatDir, "notes/handoff.md");
-    const historyDirPath = joinRemote(chatDir, "notes/handoff-history");
+    const handoffPath = joinRemote(chatDir, `notes/summary_${threadId}.md`);
+    const legacyHandoffPath = joinRemote(chatDir, "notes/handoff.md");
+    const historyDirPath = joinRemote(chatDir, "notes/summary-history");
     const candidateAgents = joinRemote(workspacePath, "AGENTS.md");
 
     let workspaceAgentsPath: string | null = null;
@@ -108,6 +110,7 @@ export class WorkspaceHandoffRepository {
       hostId,
       workspacePath,
       handoffPath,
+      legacyHandoffPath,
       historyDirPath,
       workspaceAgentsPath,
       globalAgentsPath: deriveGlobalAgentsPath(workspacePath),
@@ -118,35 +121,37 @@ export class WorkspaceHandoffRepository {
   async readHandoff(
     loc: ThreadWorkspaceLocation,
   ): Promise<{ exists: boolean; markdown: string; parsed: ParsedHandoffDocument }> {
-    try {
-      const res = (await this.bb.sdk.files.read({
-        hostId: loc.hostId,
-        rootPath: loc.workspacePath,
-        path: loc.handoffPath,
-      })) as unknown;
-      const markdown =
-        typeof res === "string"
-          ? res
-          : typeof (res as { content?: unknown })?.content === "string"
-            ? ((res as { content: string }).content ?? "")
-            : "";
-      return {
-        exists: true,
-        markdown,
-        parsed: parseHandoffDocument(markdown, loc.threadId),
-      };
-    } catch (error) {
-      if (!isMissingFileError(error)) {
-        this.bb.log.warn(
-          `context-handoff: failed reading ${loc.handoffPath}: ${error instanceof Error ? error.message : String(error)}`,
-        );
+    for (const candidatePath of [loc.handoffPath, loc.legacyHandoffPath]) {
+      try {
+        const res = (await this.bb.sdk.files.read({
+          hostId: loc.hostId,
+          rootPath: loc.workspacePath,
+          path: candidatePath,
+        })) as unknown;
+        const markdown =
+          typeof res === "string"
+            ? res
+            : typeof (res as { content?: unknown })?.content === "string"
+              ? ((res as { content: string }).content ?? "")
+              : "";
+        return {
+          exists: true,
+          markdown,
+          parsed: parseHandoffDocument(markdown, loc.threadId),
+        };
+      } catch (error) {
+        if (!isMissingFileError(error)) {
+          this.bb.log.warn(
+            `context-handoff: failed reading ${candidatePath}: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
       }
-      return {
-        exists: false,
-        markdown: "",
-        parsed: parseHandoffDocument("", loc.threadId),
-      };
     }
+    return {
+      exists: false,
+      markdown: "",
+      parsed: parseHandoffDocument("", loc.threadId),
+    };
   }
 
   async writeHandoff(

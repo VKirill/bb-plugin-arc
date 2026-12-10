@@ -147,12 +147,12 @@ function createFakeBbHarness() {
 describe("handoff-document rolling updates & paths", () => {
   it("joins POSIX and Windows workspace paths cleanly", () => {
     assert.equal(
-      joinRemote("/Users/vechkasov/repo", ".bb/chats", "thr_1", "notes/handoff.md"),
-      "/Users/vechkasov/repo/.bb/chats/thr_1/notes/handoff.md",
+      joinRemote("/Users/vechkasov/repo", ".bb/chats", "thr_1", "notes/summary_thr_1.md"),
+      "/Users/vechkasov/repo/.bb/chats/thr_1/notes/summary_thr_1.md",
     );
     assert.equal(
-      joinRemote("C:\\Users\\lp-ci\\repo", ".bb/chats", "thr_1", "notes/handoff.md"),
-      "C:\\Users\\lp-ci\\repo\\.bb\\chats\\thr_1\\notes\\handoff.md",
+      joinRemote("C:\\Users\\lp-ci\\repo", ".bb/chats", "thr_1", "notes/summary_thr_1.md"),
+      "C:\\Users\\lp-ci\\repo\\.bb\\chats\\thr_1\\notes\\summary_thr_1.md",
     );
   });
 
@@ -206,18 +206,25 @@ describe("handoff-document rolling updates & paths", () => {
     assert.match(parsed3.currentState, /Решение 1/);
     assert.match(parsed3.currentState, /Решение 2/);
     assert.match(parsed3.currentState, /Решение 3/);
-    assert.match(parsed3.historyEntries, /### Этап #1/);
-    assert.match(parsed3.historyEntries, /### Этап #2/);
-    assert.match(parsed3.historyEntries, /### Этап #3/);
+    assert.match(parsed3.historyEntries, /### Stage #1/);
+    assert.match(parsed3.historyEntries, /### Stage #2/);
+    assert.match(parsed3.historyEntries, /### Stage #3/);
   });
 
-  it("strips <think> tags when parsing Qwen model responses", () => {
+  it("strips <think> tags when parsing Qwen model responses and migrates legacy RU placeholders", () => {
     const out = parseSummarizerModelOutput(
-      "<think>internal reasoning</think>\n<current_state>\n### Цель треда\n- Тест\n</current_state>\n<milestone>\n- Готово\n</milestone>",
+      "<think>internal reasoning</think>\n<current_state>\n### Goal\n- Test\n</current_state>\n<milestone>\n- Done\n</milestone>",
     );
     assert.ok(out);
-    assert.equal(out.currentState, "### Цель треда\n- Тест");
-    assert.equal(out.milestone, "- Готово");
+    assert.equal(out.currentState, "### Goal\n- Test");
+    assert.equal(out.milestone, "- Done");
+
+    const legacyParsed = parseHandoffDocument(
+      "# Context Handoff\n- revision: 2\n<!-- owner-pinned:start -->\n_(пусто — добавьте сюда несгораемые заметки или ограничения для этого треда)_\n<!-- owner-pinned:end -->\n<!-- current-state:start -->\n### Цель треда\n- Старый\n<!-- current-state:end -->",
+      "thr_legacy",
+    );
+    assert.equal(legacyParsed.ownerPinned, "");
+    assert.equal(legacyParsed.revision, 2);
   });
 });
 
@@ -317,7 +324,12 @@ describe("OpenRouter summarizer & multi-thread HandoffOrchestrator", () => {
     await orchestrator.refreshHandoffSummary("thr_alpha");
     assert.ok(
       harness.files.has(
-        "/Users/vechkasov/workspace/repo/.bb/chats/thr_alpha/notes/handoff-history/compact-001.md",
+        "/Users/vechkasov/workspace/repo/.bb/chats/thr_alpha/notes/summary-history/compact-001.md",
+      ),
+    );
+    assert.ok(
+      harness.files.has(
+        "/Users/vechkasov/workspace/repo/.bb/chats/thr_alpha/notes/summary_thr_alpha.md",
       ),
     );
 
