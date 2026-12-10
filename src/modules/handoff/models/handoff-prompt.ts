@@ -92,15 +92,18 @@ export interface BuildPostCompactNoticeInput {
   handoffPath: string | null;
   workspaceAgentsPath: string | null;
   globalAgentsPath: string;
+  globalAdhdSkillPath?: string;
   handoffMarkdown: string;
   revision: number;
 }
 
 export function buildPostCompactSystemNotice(input: BuildPostCompactNoticeInput): string {
+  const adhdPath = input.globalAdhdSkillPath ?? "~/.agents/skills/i-have-adhd/SKILL.md";
   const agentsList = [
-    `1. Глобальные правила инфраструктуры: \`${input.globalAgentsPath}\``,
+    `1. Глобальные правила инфраструктуры и стиля: \`${input.globalAgentsPath}\``,
+    `2. Обязательный стиль ответов \`i-have-adhd\` (активен всегда, если владелец не выключал его в этой сессии): \`${adhdPath}\``,
     input.workspaceAgentsPath
-      ? `2. Правила текущего проекта/репозитория: \`${input.workspaceAgentsPath}\``
+      ? `3. Правила текущего проекта/репозитория: \`${input.workspaceAgentsPath}\``
       : null,
   ]
     .filter(Boolean)

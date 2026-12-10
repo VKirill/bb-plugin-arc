@@ -16,8 +16,21 @@ export interface ThreadWorkspaceLocation {
   historyDirPath: string;
   workspaceAgentsPath: string | null;
   globalAgentsPath: string;
+  globalAdhdSkillPath: string;
 }
 
+function deriveGlobalAdhdSkillPath(workspacePath: string): string {
+  if (isWindowsPath(workspacePath)) {
+    const winUser = /^([A-Za-z]:\\Users\\[^\\]+)/i.exec(workspacePath);
+    if (winUser?.[1]) return `${winUser[1]}\\.agents\\skills\\i-have-adhd\\SKILL.md`;
+    return "~/.agents/skills/i-have-adhd/SKILL.md";
+  }
+  const macUser = /^(\/Users\/[^/]+)/.exec(workspacePath);
+  if (macUser?.[1]) return `${macUser[1]}/.agents/skills/i-have-adhd/SKILL.md`;
+  const linuxUser = /^(\/home\/[^/]+)/.exec(workspacePath);
+  if (linuxUser?.[1]) return `${linuxUser[1]}/.agents/skills/i-have-adhd/SKILL.md`;
+  return "~/.agents/skills/i-have-adhd/SKILL.md";
+}
 function isMissingFileError(error: unknown): boolean {
   return /not.found|ENOENT|does not exist|no such file/i.test(
     error instanceof Error ? error.message : String(error),
@@ -98,6 +111,7 @@ export class WorkspaceHandoffRepository {
       historyDirPath,
       workspaceAgentsPath,
       globalAgentsPath: deriveGlobalAgentsPath(workspacePath),
+      globalAdhdSkillPath: deriveGlobalAdhdSkillPath(workspacePath),
     };
   }
 

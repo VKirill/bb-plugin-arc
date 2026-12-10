@@ -25,7 +25,7 @@ Parallel threads working in the same repository never share or overwrite each ot
 ## Post-Compaction Protocol (Mandatory)
 
 Immediately after a context compaction:
-1. Re-read the global `~/AGENTS.md` and the project `<workspace>/AGENTS.md` (if present) so all workspace rules are fresh in context.
+1. Re-read the global `~/AGENTS.md`, `~/.agents/skills/i-have-adhd/SKILL.md` (keeping `i-have-adhd` output rules active unless explicitly turned off by the owner), and the project `<workspace>/AGENTS.md` (if present) so all workspace rules are fresh in context.
 2. Read `<workspace>/.bb/chats/$BB_THREAD_ID/notes/handoff.md`.
 3. Check whether any critical detail from your immediate pre-compaction work (exact file path, subtle root cause, pending verification, command output, or user constraint) is missing from `## Текущее состояние задачи`. If anything was missed, update **only** the `<!-- current-state:start -->...<!-- current-state:end -->` block of `handoff.md` concisely — leaving `owner-pinned` and `compact-history` intact.
 4. Continue the task seamlessly from `### Активный статус и следующий шаг`.

@@ -790,6 +790,7 @@ export class HandoffOrchestrator {
       handoffPath: loc.handoffPath,
       workspaceAgentsPath: loc.workspaceAgentsPath,
       globalAgentsPath: loc.globalAgentsPath,
+      globalAdhdSkillPath: loc.globalAdhdSkillPath,
       handoffMarkdown: file.markdown,
       revision: file.parsed.revision,
     });

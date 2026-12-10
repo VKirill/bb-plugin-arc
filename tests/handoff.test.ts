@@ -335,6 +335,7 @@ describe("OpenRouter summarizer & multi-thread HandoffOrchestrator", () => {
     assert.equal(harness.vkNotices.length, 1);
     assert.equal(harness.vkNotices[0]!.threadId, "thr_alpha");
     assert.match(harness.vkNotices[0]!.text, /\/Users\/vechkasov\/AGENTS\.md/);
+    assert.match(harness.vkNotices[0]!.text, /i-have-adhd\/SKILL\.md/);
     assert.match(harness.vkNotices[0]!.text, /\/Users\/vechkasov\/workspace\/repo\/AGENTS\.md/);
     assert.match(harness.vkNotices[0]!.text, /Pinned rule for ALPHA only/);
 
